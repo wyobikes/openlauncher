@@ -8,7 +8,7 @@ Open Launcher is experimental and at version 0.1.0. Expect rough edges.
 
 - **Library.** Add games from a folder, pick the executable, and launch them. On Linux each game gets its own Proton prefix, run through [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) inside the Steam Linux Runtime, the same way Steam does, or directly through Proton's own script. Games are matched against Steam to pull in names and artwork.
 - **Downloads.** A download manager built on [aria2](https://aria2.github.io/): several connections per file, pause and resume, retries for VPNs and weak connections. Archives are extracted automatically with bsdtar or 7-Zip, multi-part archives are handled, and a finished download can be added to the library in one step.
-- **Browser.** A bundled, unmodified Chromium with its own profile, uBlock Origin Lite, and a small companion extension that hands downloads and magnet links to the launcher, with the site's cookies and referrer, so links that need a login still work. If a host refuses the fast downloader, the browser downloads the file itself and the launcher picks it up. On Windows the browser is docked inside the launcher; on Linux it opens in its own window. Chromium is downloaded from Google's build server the first time you open it (about 150 MB) and is not shipped inside the launcher.
+- **Browser.** A bundled, unmodified Chromium with its own profile, uBlock Origin Lite, and a small companion extension that hands downloads and magnet links to the launcher, with the site's cookies and referrer, so links that need a login still work. If a host refuses the fast downloader, the browser downloads the file itself and the launcher picks it up. On Windows the browser is docked inside the launcher. On Linux it opens in its own window, and the download handoff to the launcher is not complete yet, so Linux users should run the [Electron edition](#electron-edition) for now. Chromium is downloaded from Google's build server the first time you open it (about 150 MB) and is not shipped inside the launcher.
 - **Debrid.** Link a [Real-Debrid](https://real-debrid.com/) or [TorBox](https://torbox.app/) account and magnet links and one-click-hoster links are fetched through it.
 - **Devices.** Pair your machines over [Syncthing](https://syncthing.net/), copy games between them without re-downloading, and keep saves in sync. Everything stays on your own devices; there is no server.
 - **Saves.** Save locations are detected automatically, backed up, and synced between paired devices.
@@ -21,7 +21,7 @@ Builds are on the [releases page](https://github.com/wyobikes/openlauncher/relea
 
 | Platform | Package | Needs |
 | --- | --- | --- |
-| Linux | AppImage or `.deb` | `aria2`, `libarchive-tools` (bsdtar). Recommended: `umu-launcher`, `unrar`, `7zip`. |
+| Linux | Electron edition AppImage or `.deb` (see [below](#electron-edition)) | `aria2`, `libarchive-tools` (bsdtar). Recommended: `umu-launcher`, `unrar`, `7zip`. |
 | Windows 10 / 11 | Portable `.zip` | The WebView2 runtime, which Windows already includes. aria2, 7-Zip and Syncthing are in the zip. |
 
 The `.deb` declares those dependencies. For the AppImage, install them with your package manager first.
@@ -56,10 +56,20 @@ The Windows build cross-compiles from Linux with [cargo-xwin](https://github.com
 
 ## Electron edition
 
-The `electron/` folder holds a second front end for the same Rust core. The core runs in bridge mode with no window of its own, the same React interface is shown in an Electron window, and the browser is embedded inside that window as real Chromium tabs, with Ghostery's ad blocker running the uBlock Origin and EasyList filter lists. It is an experiment in putting the browser in the window on every platform.
+**On Linux, use this edition for now.** The Tauri edition's browser cannot be embedded in the launcher window on Linux: Wayland does not let one application host another application's window, so Chromium runs separately, and the binding that hands its downloads to the launcher's downloader is not fully featured there yet. The Electron edition has neither problem, because Electron ships Chromium inside the app and exposes its tabs and downloads directly.
+
+The `electron/` folder holds this second front end for the same Rust core. The core runs in bridge mode with no window of its own, the same React interface is shown in an Electron window, and the browser is embedded inside that window as real Chromium tabs, with Ghostery's ad blocker running the uBlock Origin and EasyList filter lists. Once the Tauri edition gains an in-app browser and a complete downloader binding on Linux, it becomes the single edition on every platform.
+
+Run it from source:
 
 ```bash
 cd electron && npm install && npm start
+```
+
+Build Linux packages (AppImage and `.deb`) into `electron/dist/`:
+
+```bash
+cd electron && npm run dist
 ```
 
 ## Project layout
