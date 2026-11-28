@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { api, Download, Game, Settings, SystemInfo, errorText } from "./api";
+import LibraryPage from "./pages/LibraryPage";
+import DownloadsPage from "./pages/DownloadsPage";
+import ProtonPage from "./pages/ProtonPage";
+import ChromiumPage from "./pages/ChromiumPage";
+import ElectronBrowserPage, { isElectron } from "./pages/ElectronBrowserPage";
+import SettingsPage from "./pages/SettingsPage";
+import DevicesPage from "./pages/DevicesPage";
+import AboutPage from "./pages/AboutPage";
+import "./App.css";
+
+export type Page = "library" | "downloads" | "devices" | "proton" | "browser" | "settings" | "about";
+
+const NAV: { id: Page; label: string; icon: string }[] = [
+  { id: "library", label: "Library", icon: "▦" },
+  { id: "browser", label: "Browser", icon: "◍" },
+  { id: "downloads", label: "Downloads", icon: "⤓" },
+  { id: "devices", label: "Devices", icon: "⇄" },
+  { id: "proton", label: "Proton", icon: "⚛" },
+  { id: "settings", label: "Settings", icon: "⚙" },
+];
+
+export default function App() {
+  const [page, setPage] = useState<Page>("library");
+  // Bumped when the Library tab is clicked, so an open game page goes back to the grid.
+  const [libraryHome, setLibraryHome] = useState(0);
+  const [games, setGames] = useState<Game[]>([]);
+  const [running, setRunning] = useState<Set<string>>(new Set());
+  const [downloads, setDownloads] = useState<Download[]>([]);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 5000);
+  }, []);
+
+  const refreshGames = useCallback(async () => {
+    setGames(await api.listGames());
+    setRunning(new Set(await api.runningGames()));
+  }, []);
+
+  useEffect(() => {
+    refreshGames();
+    api.listDownloads().then(setDownloads);
+    api.getSettings().then(setSettings);
+    api.systemInfo().then(setInfo);
+
+    const unlisten = [
+      listen<Download[]>("downloads", (e) => setDownloads(e.payload)),
+      listen<{ id: string; running: boolean; exitCode: number | null }>("game-status", (e) => {
+        setRunning((prev) => {
+          const next = new Set(prev);
+          if (e.payload.running) next.add(e.payload.id);
+          else next.delete(e.payload.id);
+          return next;
+        });
+        if (!e.payload.running) api.listGames().then(setGames);
+      }),
+      listen("library-changed", () => refreshGames()),
+      listen<string>("download-ready", () => notify("A download finished extracting and is ready to add to your library.")),
+      listen("proton-installed", () => notify("Proton installed.")),
+    ];
+    return () => {
+      unlisten.forEach((p) => p.then((f) => f()));
+    };
+  }, [refreshGames, notify]);
+
+
+  const activeDownloads = downloads.filter((d) => ["remote", "waiting", "active", "processing"].includes(d.status)).length;
+  const readyDownloads = downloads.filter((d) => d.status === "ready" || d.status === "multipart").length;
+
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  if (!settings || !info) return <div className="loading">Loading…</div>;
+
+  return (
+    <div className="app">
+      <nav className="sidebar">
+        <div className="brand">Open Launcher</div>
+        {NAV.filter((n) => !(n.id === "proton" && info.os === "windows")).map((n) => (
+          <button key={n.id} className={`nav-item ${page === n.id ? "active" : ""}`} onClick={() => {
+              setPage(n.id);
+              if (n.id === "library") setLibraryHome((k) => k + 1);
+            }}>
+            <span className="nav-icon">{n.icon}</span>
+            {n.label}
+            {n.id === "downloads" && activeDownloads > 0 && <span className="badge">{activeDownloads}</span>}
+            {n.id === "downloads" && readyDownloads > 0 && <span className="badge ready">{readyDownloads}</span>}
+          </button>
+        ))}
+        <div className="sidebar-foot">
+          {!info.aria2Available && <div className="warn small">aria2 not found</div>}
+          {running.size > 0 && <div className="small muted">{running.size} game(s) running</div>}
+          <button className={`nav-item ${page === "about" ? "active" : ""}`} onClick={() => setPage("about")}>
+            <span className="nav-icon">ⓘ</span>
+            About
+          </button>
+        </div>
+      </nav>
+
+      <main className="content">
+        {page === "library" && (
+          <LibraryPage
+            homeToken={libraryHome}
+            windows={info.os === "windows"}
+            games={games}
+            running={running}
+            settings={settings}
+            readyCount={readyDownloads}
+            onChanged={refreshGames}
+            onGoDownloads={() => setPage("downloads")}
+            run={run}
+          />
+        )}
+        {page === "downloads" && <DownloadsPage downloads={downloads} onImported={refreshGames} run={run} />}
+        {page === "proton" && <ProtonPage settings={settings} info={info} run={run} notify={notify} />}
+        {page === "browser" &&
+          (isElectron() ? (
+            <ElectronBrowserPage settings={settings} notify={notify} />
+          ) : (
+            <ChromiumPage settings={settings} notify={notify} windows={info.os === "windows"} />
+          ))}
+        {page === "about" && <AboutPage windows={info.os === "windows"} />}
+        {page === "devices" && (
+          <DevicesPage settings={settings} games={games} onGoSettings={() => setPage("settings")} run={run} />
+        )}
+        {page === "settings" && (
+          <SettingsPage
+            settings={settings}
+            info={info}
+            onSaved={(s) => {
+              setSettings(s);
+              notify("Settings saved.");
+            }}
+            run={run}
+          />
+        )}
+      </main>
+
+      {toast && (
+        <div className="toast" onClick={() => setToast(null)}>
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

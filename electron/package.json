@@ -1,0 +1,91 @@
+{
+  "name": "open-launcher-electron",
+  "productName": "Open Launcher",
+  "version": "0.1.0",
+  "description": "Open Launcher, Electron edition: the same launcher with the browser built into the window.",
+  "license": "GPL-3.0-or-later",
+  "author": "Open Launcher contributors",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "build:ui": "vite build --config vite.config.mjs",
+    "start": "npm run build:ui && electron .",
+    "dist": "npm run build:ui && electron-builder --linux AppImage deb"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0",
+    "vite": "^8.3.6"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3"
+  },
+  "homepage": "https://github.com/",
+  "build": {
+    "appId": "xyz.dnadve.openlauncher.electron",
+    "productName": "Open Launcher",
+    "executableName": "open-launcher-electron",
+    "artifactName": "OpenLauncher-Electron-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "selftest.cjs",
+      "icon.png",
+      "dist-ui/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../src-tauri/target/release/open-launcher",
+        "to": "core/open-launcher"
+      },
+      {
+        "from": "../src-tauri/binaries/openlauncher-syncthing-x86_64-unknown-linux-gnu",
+        "to": "core/openlauncher-syncthing"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "licenses/OPEN-LAUNCHER-LICENSE.txt"
+      },
+      {
+        "from": "../src-tauri/binaries/SYNCTHING-LICENSE.txt",
+        "to": "licenses/SYNCTHING-LICENSE.txt"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Game",
+      "icon": "icon.png",
+      "synopsis": "Game launcher with Proton, fast downloads, save sync and a built-in browser",
+      "maintainer": "Open Launcher contributors"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libwebkit2gtk-4.1-0",
+        "aria2",
+        "libarchive-tools"
+      ],
+      "recommends": [
+        "umu-launcher",
+        "unrar",
+        "7zip"
+      ]
+    }
+  }
+}

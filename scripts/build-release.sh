@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build Open Launcher release packages into ./release/
+#   ./scripts/build-release.sh linux     AppImage + .deb
+#   ./scripts/build-release.sh windows   portable .zip (cross-compiled with cargo-xwin)
+#   ./scripts/build-release.sh all
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+mkdir -p release
+
+build_linux() {
+    ./scripts/fetch-sidecars.sh linux
+    npm run tauri build -- --bundles appimage,deb
+    cp "src-tauri/target/release/bundle/appimage/Open Launcher_${VERSION}_amd64.AppImage" "release/OpenLauncher-${VERSION}-x86_64.AppImage"
+    cp "src-tauri/target/release/bundle/deb/Open Launcher_${VERSION}_amd64.deb" "release/open-launcher_${VERSION}_amd64.deb"
+}
+
+build_windows() {
+    ./scripts/fetch-sidecars.sh windows
+    # cargo-xwin downloads the MSVC CRT and Windows SDK (Microsoft's license applies).
+    npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle
+    local out="src-tauri/target/x86_64-pc-windows-msvc/release"
+    local stage
+    stage="$(mktemp -d)/OpenLauncher-${VERSION}-windows-x64"
+    mkdir -p "$stage/licenses"
+    cp "$out/open-launcher.exe" "$stage/Open Launcher.exe"
+    cp "$out/openlauncher-syncthing.exe" "$out/aria2c.exe" "$out/7z.exe" src-tauri/binaries/7z.dll "$stage/"
+    cp -r vendor/ubol "$stage/ubol"
+    cp LICENSE "$stage/licenses/OPEN-LAUNCHER-LICENSE.txt"
+    cp src-tauri/binaries/SYNCTHING-LICENSE.txt src-tauri/binaries/ARIA2-LICENSE.txt src-tauri/binaries/7ZIP-LICENSE.txt "$stage/licenses/"
+    cat > "$stage/README.txt" <<'EOF'
+Open Launcher for Windows (portable)
+
+Unzip anywhere and run "Open Launcher.exe". Keep the other .exe files next to it:
+  openlauncher-syncthing.exe  - device sync (saves, copying games between PCs)
+  aria2c.exe                  - download engine
+  7z.exe, 7z.dll              - archive extraction (7-Zip)
+  ubol\                       - uBlock Origin Lite for the built-in browser
+
+The browser (official Chromium, about 350 MB) downloads automatically the first time you open it.
+
+Needs the Microsoft Edge WebView2 runtime, which Windows 10 and 11 already include.
+App data is stored in C:\Users\<you>\.openlauncher
+The first time sync is turned on, Windows Firewall asks to allow the launcher and
+Syncthing: allow them on Private networks.
+
+Licensed under the GNU GPL v3 or later; see the licenses folder for bundled software.
+EOF
+    rm -f "release/OpenLauncher-${VERSION}-windows-x64.zip"
+    (cd "$(dirname "$stage")" && bsdtar -a -cf "$OLDPWD/release/OpenLauncher-${VERSION}-windows-x64.zip" "$(basename "$stage")")
+}
+
+case "${1:-all}" in
+    linux) build_linux ;;
+    windows) build_windows ;;
+    all) build_linux; build_windows ;;
+    *) echo "usage: $0 linux|windows|all" >&2; exit 2 ;;
+esac
+ls -la release
