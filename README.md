@@ -1,7 +1,77 @@
-# Tauri + React + Typescript
+# Open Launcher
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+A game launcher for Linux and Windows that runs Windows games through Proton without Steam, downloads fast, keeps saves in sync between your machines, and has a real browser built in.
 
-## Recommended IDE Setup
+Open Launcher is experimental and at version 0.1.0. Expect rough edges.
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+## What it does
+
+- **Library.** Add games from a folder, pick the executable, and launch them. On Linux each game gets its own Proton prefix, run through [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) inside the Steam Linux Runtime, the same way Steam does, or directly through Proton's own script. Games are matched against Steam to pull in names and artwork.
+- **Downloads.** A download manager built on [aria2](https://aria2.github.io/): several connections per file, pause and resume, retries for VPNs and weak connections. Archives are extracted automatically with bsdtar or 7-Zip, multi-part archives are handled, and a finished download can be added to the library in one step.
+- **Browser.** A bundled, unmodified Chromium with its own profile, uBlock Origin Lite, and a small companion extension that hands downloads and magnet links to the launcher, with the site's cookies and referrer, so links that need a login still work. If a host refuses the fast downloader, the browser downloads the file itself and the launcher picks it up. On Windows the browser is docked inside the launcher; on Linux it opens in its own window. Chromium is downloaded from Google's build server the first time you open it (about 150 MB) and is not shipped inside the launcher.
+- **Debrid.** Link a [Real-Debrid](https://real-debrid.com/) or [TorBox](https://torbox.app/) account and magnet links and one-click-hoster links are fetched through it.
+- **Devices.** Pair your machines over [Syncthing](https://syncthing.net/), copy games between them without re-downloading, and keep saves in sync. Everything stays on your own devices; there is no server.
+- **Saves.** Save locations are detected automatically, backed up, and synced between paired devices.
+
+Open Launcher is not affiliated with Valve or Steam. The download tools exist for convenience and are meant for games you have legitimately acquired.
+
+## Install
+
+Builds are on the [releases page](https://github.com/wyobikes/openlauncher/releases):
+
+| Platform | Package | Needs |
+| --- | --- | --- |
+| Linux | AppImage or `.deb` | `aria2`, `libarchive-tools` (bsdtar). Recommended: `umu-launcher`, `unrar`, `7zip`. |
+| Windows 10 / 11 | Portable `.zip` | The WebView2 runtime, which Windows already includes. aria2, 7-Zip and Syncthing are in the zip. |
+
+The `.deb` declares those dependencies. For the AppImage, install them with your package manager first.
+
+App data lives in `~/.openlauncher` on Linux and `C:\Users\<you>\.openlauncher` on Windows: the library, downloads staging, the browser profile, Syncthing's state, and logs.
+
+The first time device sync is turned on, Windows Firewall asks to allow the launcher and Syncthing. Allow them on private networks.
+
+## Build from source
+
+You need a stable Rust toolchain, Node.js 20 or newer, and the [Tauri system prerequisites](https://tauri.app/start/prerequisites/) for your platform.
+
+```bash
+npm install
+```
+
+```bash
+npm run tauri dev
+```
+
+Release packages are built with the script in `scripts/`, which first fetches the bundled helper programs (Syncthing, and on Windows also aria2 and 7-Zip) with pinned versions and checksums:
+
+```bash
+./scripts/build-release.sh linux
+```
+
+```bash
+./scripts/build-release.sh windows
+```
+
+The Windows build cross-compiles from Linux with [cargo-xwin](https://github.com/rust-cross/cargo-xwin). Output lands in `release/`.
+
+## Electron edition
+
+The `electron/` folder holds a second front end for the same Rust core. The core runs in bridge mode with no window of its own, the same React interface is shown in an Electron window, and the browser is embedded inside that window as real Chromium tabs, with Ghostery's ad blocker running the uBlock Origin and EasyList filter lists. It is an experiment in putting the browser in the window on every platform.
+
+```bash
+cd electron && npm install && npm start
+```
+
+## Project layout
+
+- `src/` — the React interface (pages for Library, Browser, Downloads, Devices, Proton, Settings).
+- `src-tauri/src/` — the Rust core: `library.rs`, `proton.rs`, `downloads.rs`, `extract.rs`, `chromium.rs` and `companion.rs` (the browser and its extension), `debrid.rs`, `sync.rs`, `saves.rs`, `steam.rs`.
+- `src-tauri/companion/` — the browser companion extension.
+- `scripts/` — sidecar fetching and release packaging.
+- `electron/` — the Electron edition.
+
+## License
+
+Open Launcher is free software under the [GNU General Public License v3.0 or later](LICENSE).
+
+It bundles or downloads, unmodified, software by other people under their own licenses: [aria2](https://github.com/aria2/aria2) (GPL-2.0-or-later), [Syncthing](https://github.com/syncthing/syncthing) (MPL-2.0), [7-Zip](https://www.7-zip.org/) (LGPL-2.1 with the unRAR restriction), [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (GPL-3.0), [Chromium](https://www.chromium.org/) (BSD and the licenses listed at `chrome://credits`), and [Tauri](https://tauri.app/) (MIT / Apache-2.0). Their license texts ship alongside the launcher.
