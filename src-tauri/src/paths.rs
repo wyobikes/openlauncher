@@ -135,6 +135,16 @@ pub fn ensure_dirs() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Find an executable on PATH first, then next to our own exe: for tools whose system copy is
+/// preferred over the bundled one (umu-launcher, which distributions keep current).
+pub fn which_prefer_system(name: &str) -> Option<PathBuf> {
+    let file = if cfg!(windows) && !name.ends_with(".exe") { format!("{name}.exe") } else { name.to_string() };
+    let on_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path).map(|dir| dir.join(&file)).find(|candidate| is_executable(candidate))
+    });
+    on_path.or_else(|| which(name))
+}
+
 /// Find an executable: next to our own exe (bundled tools), then on PATH.
 pub fn which(name: &str) -> Option<PathBuf> {
     let file = if cfg!(windows) && !name.ends_with(".exe") { format!("{name}.exe") } else { name.to_string() };

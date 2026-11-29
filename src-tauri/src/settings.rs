@@ -53,7 +53,7 @@ impl Default for Settings {
         Self {
             library_path: paths::default_library(),
             default_proton: None,
-            default_runner: if paths::which("umu-run").is_some() {
+            default_runner: if paths::which_prefer_system("umu-run").is_some() {
                 Runner::Umu
             } else {
                 Runner::Proton
@@ -156,7 +156,7 @@ pub struct SystemInfo {
 pub fn system_info(state: State<'_, AppState>) -> SystemInfo {
     SystemInfo {
         os: std::env::consts::OS.to_string(),
-        umu_available: paths::which("umu-run").is_some(),
+        umu_available: paths::which_prefer_system("umu-run").is_some(),
         aria2_available: state.aria2.is_some(),
         unrar_available: paths::which("unrar").is_some(),
         seven_zip_available: paths::which("7z").is_some() || paths::which("7zz").is_some(),

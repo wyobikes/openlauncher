@@ -48,12 +48,36 @@
         "to": "core/openlauncher-syncthing"
       },
       {
+        "from": "../src-tauri/binaries/aria2c-x86_64-unknown-linux-gnu",
+        "to": "core/aria2c"
+      },
+      {
+        "from": "../src-tauri/binaries/7z-x86_64-unknown-linux-gnu",
+        "to": "core/7z"
+      },
+      {
+        "from": "../src-tauri/binaries/umu-run-x86_64-unknown-linux-gnu",
+        "to": "core/umu-run"
+      },
+      {
         "from": "../LICENSE",
         "to": "licenses/OPEN-LAUNCHER-LICENSE.txt"
       },
       {
         "from": "../src-tauri/binaries/SYNCTHING-LICENSE.txt",
         "to": "licenses/SYNCTHING-LICENSE.txt"
+      },
+      {
+        "from": "../src-tauri/binaries/ARIA2-LICENSE.txt",
+        "to": "licenses/ARIA2-LICENSE.txt"
+      },
+      {
+        "from": "../src-tauri/binaries/7ZIP-LICENSE.txt",
+        "to": "licenses/7ZIP-LICENSE.txt"
+      },
+      {
+        "from": "../src-tauri/binaries/UMU-LICENSE.txt",
+        "to": "licenses/UMU-LICENSE.txt"
       }
     ],
     "linux": {
@@ -78,13 +102,10 @@
         "libuuid1",
         "libsecret-1-0",
         "libwebkit2gtk-4.1-0",
-        "aria2",
-        "libarchive-tools"
+        "python3"
       ],
       "recommends": [
-        "umu-launcher",
-        "unrar",
-        "7zip"
+        "gamescope"
       ]
     }
   }

@@ -613,7 +613,7 @@ fn build_command(
 ) -> (Command, String) {
     let (mut argv, mut env): (Vec<String>, Vec<(String, String)>) = match runner {
         Runner::Umu => {
-            let umu = paths::which("umu-run").unwrap_or_else(|| "umu-run".into());
+            let umu = paths::which_prefer_system("umu-run").unwrap_or_else(|| "umu-run".into());
             (
                 vec![umu.display().to_string(), exe.display().to_string()],
                 vec![
@@ -781,7 +781,7 @@ async fn launch(
     let (mut cmd, shown, runner_line, proton_dir) = {
         let proton_dir = resolve_proton(&game, &settings)?;
         let mut runner = game.runner.unwrap_or(settings.default_runner);
-        if runner == Runner::Umu && paths::which("umu-run").is_none() {
+        if runner == Runner::Umu && paths::which_prefer_system("umu-run").is_none() {
             runner = Runner::Proton;
         }
         std::fs::create_dir_all(&game.prefix).map_err(|e| e.to_string())?;

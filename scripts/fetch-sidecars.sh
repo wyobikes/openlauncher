@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Download the helper programs bundled with Open Launcher (Tauri "externalBin").
-#   ./scripts/fetch-sidecars.sh linux     Syncthing for Linux
+#   ./scripts/fetch-sidecars.sh linux     Syncthing + aria2 + 7-Zip + umu-launcher for Linux
 #   ./scripts/fetch-sidecars.sh windows   Syncthing + aria2 + 7-Zip + PresentMon for Windows
-# On Linux, aria2, bsdtar and umu-launcher come from the system's packages instead.
+# Everything the launcher runs as a separate program is bundled, so the AppImage and the
+# portable zip need nothing installed (Linux: gamescope for the overlay is the one exception,
+# and umu-run is a Python program, so python3 must exist, as it does on every distribution).
 set -euo pipefail
 
 SYNCTHING_VERSION="v2.1.7"
@@ -15,6 +17,12 @@ SEVENZIP_VERSION="26.06"
 # sha256 of the official 7-Zip x64 installer and Linux build (from the GitHub release).
 SEVENZIP_WIN_SHA256="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
 SEVENZIP_LINUX_SHA256="2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e"
+# aria2 publishes no Linux binaries; this is abcfy2's static (musl) build of the same release,
+# https://github.com/abcfy2/aria2-static-build (GPL-2.0-or-later, like aria2 itself).
+ARIA2_LINUX_SHA256="e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a"
+# umu-launcher's own "zipapp" build: one Python file that needs only python3.
+UMU_VERSION="1.4.4"
+UMU_ZIPAPP_SHA256="eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851"
 # PresentMon (MIT, Intel): frame times for the in-game overlay's FPS counter on Windows.
 PRESENTMON_VERSION="2.6.0"
 PRESENTMON_WIN_SHA256="b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af"
@@ -76,6 +84,65 @@ fetch_aria2_windows() {
     (cd "$WORK" && bsdtar -xf "${name}.zip")
     install -m 0755 "${WORK}/${name}/aria2c.exe" "$out"
     install -m 0644 "${WORK}/${name}/COPYING" "${BIN}/ARIA2-LICENSE.txt"
+    echo "Installed $out ($(du -h "$out" | cut -f1))"
+}
+
+fetch_aria2_linux() {
+    local out="${BIN}/aria2c-x86_64-unknown-linux-gnu"
+    if [[ -f "$out" && -f "$out.version" && "$(cat "$out.version")" == "$ARIA2_VERSION" ]]; then
+        echo "aria2 ${ARIA2_VERSION} (linux) already present"
+        return
+    fi
+    echo "Downloading aria2 ${ARIA2_VERSION} static build for Linux…"
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/aria2-linux.zip" \
+        "https://github.com/abcfy2/aria2-static-build/releases/download/${ARIA2_VERSION}/aria2-x86_64-linux-musl_static.zip"
+    echo "${ARIA2_LINUX_SHA256}  ${WORK}/aria2-linux.zip" | sha256sum -c --quiet
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/aria2-COPYING" \
+        "https://raw.githubusercontent.com/aria2/aria2/release-${ARIA2_VERSION}/COPYING"
+    mkdir -p "${WORK}/aria2l"
+    (cd "${WORK}/aria2l" && bsdtar -xf ../aria2-linux.zip)
+    install -m 0755 "${WORK}/aria2l/aria2c" "$out"
+    echo "$ARIA2_VERSION" > "$out.version"
+    install -m 0644 "${WORK}/aria2-COPYING" "${BIN}/ARIA2-LICENSE.txt"
+    echo "Installed $out ($(du -h "$out" | cut -f1))"
+}
+
+fetch_7zip_linux() {
+    local out="${BIN}/7z-x86_64-unknown-linux-gnu"
+    if [[ -f "$out" && -f "$out.version" && "$(cat "$out.version")" == "$SEVENZIP_VERSION" ]]; then
+        echo "7-Zip ${SEVENZIP_VERSION} (linux) already present"
+        return
+    fi
+    local ver="${SEVENZIP_VERSION/./}"
+    echo "Downloading 7-Zip ${SEVENZIP_VERSION} for Linux…"
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/7z-linux.tar.xz" \
+        "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_VERSION}/7z${ver}-linux-x64.tar.xz"
+    echo "${SEVENZIP_LINUX_SHA256}  ${WORK}/7z-linux.tar.xz" | sha256sum -c --quiet
+    mkdir -p "${WORK}/7zl"
+    tar -xJf "${WORK}/7z-linux.tar.xz" -C "${WORK}/7zl"
+    install -m 0755 "${WORK}/7zl/7zz" "$out"
+    echo "$SEVENZIP_VERSION" > "$out.version"
+    install -m 0644 "${WORK}/7zl/License.txt" "${BIN}/7ZIP-LICENSE.txt"
+    echo "Installed $out ($(du -h "$out" | cut -f1))"
+}
+
+fetch_umu_linux() {
+    local out="${BIN}/umu-run-x86_64-unknown-linux-gnu"
+    if [[ -f "$out" && -f "$out.version" && "$(cat "$out.version")" == "$UMU_VERSION" ]]; then
+        echo "umu-launcher ${UMU_VERSION} (zipapp) already present"
+        return
+    fi
+    echo "Downloading umu-launcher ${UMU_VERSION} zipapp…"
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/umu.tar" \
+        "https://github.com/Open-Wine-Components/umu-launcher/releases/download/${UMU_VERSION}/umu-launcher-${UMU_VERSION}-zipapp.tar"
+    echo "${UMU_ZIPAPP_SHA256}  ${WORK}/umu.tar" | sha256sum -c --quiet
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/umu-LICENSE" \
+        "https://raw.githubusercontent.com/Open-Wine-Components/umu-launcher/${UMU_VERSION}/LICENSE"
+    mkdir -p "${WORK}/umu"
+    bsdtar -xf "${WORK}/umu.tar" -C "${WORK}/umu"
+    install -m 0755 "${WORK}/umu/umu/umu-run" "$out"
+    echo "$UMU_VERSION" > "$out.version"
+    install -m 0644 "${WORK}/umu-LICENSE" "${BIN}/UMU-LICENSE.txt"
     echo "Installed $out ($(du -h "$out" | cut -f1))"
 }
 
@@ -147,6 +214,9 @@ fetch_ubol() {
 case "$TARGET" in
     linux)
         fetch_syncthing linux tar.gz x86_64-unknown-linux-gnu ""
+        fetch_aria2_linux
+        fetch_7zip_linux
+        fetch_umu_linux
         fetch_ubol
         ;;
     windows)

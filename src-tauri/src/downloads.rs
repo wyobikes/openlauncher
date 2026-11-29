@@ -143,7 +143,7 @@ pub struct Aria2 {
 
 impl Aria2 {
     pub fn spawn(settings: &Settings) -> Result<Self, String> {
-        let bin = paths::which("aria2c").ok_or("aria2c wasn't found. On Linux install it with your package manager (e.g. sudo pacman -S aria2).")?;
+        let bin = paths::which("aria2c").ok_or("aria2c is missing. It ships next to the launcher; if you moved the launcher's files, put them back together, or install aria2 from your package manager.")?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())

@@ -1,9 +1,10 @@
 //! Archive detection and extraction.
 //!
-//! Uses system tools: `bsdtar` (libarchive: zip, 7z, tar.*, iso, single-volume rar),
-//! `unrar` for rar (including multi-volume sets), and `7z` for split `.001` archives.
-//! bsdtar refuses absolute paths and `..` entries by default, which protects against
-//! archives that try to write outside the target folder.
+//! The bundled 7-Zip (`7z` next to the launcher, `7zz` on Linux) reads zip, 7z, rar including
+//! multi-volume sets, split `.001` archives, iso and tar, so it is used for everything and
+//! nothing needs installing. Where it is missing (a build from source without the sidecars),
+//! the system's `bsdtar` and `unrar` stand in. Both 7-Zip and bsdtar refuse absolute paths and
+//! `..` entries, which protects against archives that try to write outside the target folder.
 
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -183,19 +184,38 @@ pub async fn extract_raw(archive: &Path, dest: &Path) -> Result<(), String> {
             .next()
             .is_some_and(|d| d.len() == 3 && d.chars().all(|c| c.is_ascii_digit()))
     });
+    let compressed_tar = [".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2"]
+        .iter()
+        .any(|ext| name.ends_with(ext));
 
-    // Windows: the bundled 7-Zip handles zip, 7z, rar (including multi-part) and split
-    // archives; Windows' own tar.exe is only used for .tar.* files.
-    if cfg!(windows) && !name.contains(".tar") && !name.ends_with(".tgz") && !name.ends_with(".txz") {
-        if let Some(seven) = &seven_zip {
-            return run(
-                Command::new(seven).arg("x").arg("-y").arg(format!("-o{}", dest.display())).arg(&first),
-                "7-Zip",
-            )
+    if let Some(seven) = &seven_zip {
+        if compressed_tar {
+            // 7-Zip takes a .tar.gz in two steps: the compression, then the tar inside.
+            let inner_dir = dest.join(".tar-unpack");
+            std::fs::create_dir_all(&inner_dir).map_err(|e| e.to_string())?;
+            let result = async {
+                run(Command::new(seven).arg("x").arg("-y").arg(format!("-o{}", inner_dir.display())).arg(&first), "7-Zip").await?;
+                let tar = std::fs::read_dir(&inner_dir)
+                    .map_err(|e| e.to_string())?
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.is_file())
+                    .ok_or("7-Zip produced no tar file")?;
+                run(Command::new(seven).arg("x").arg("-y").arg("-ttar").arg(format!("-o{}", dest.display())).arg(&tar), "7-Zip").await
+            }
             .await;
+            let _ = std::fs::remove_dir_all(&inner_dir);
+            return result;
         }
+        return run(
+            Command::new(seven).arg("x").arg("-y").arg(format!("-o{}", dest.display())).arg(&first),
+            "7-Zip",
+        )
+        .await;
     }
-    if is_rar && !is_split {
+
+    // Without the bundled 7-Zip: the system's tools, as far as they go.
+    if is_rar {
         let unrar = paths::which("unrar").or_else(|| {
             let p = std::path::PathBuf::from(r"C:\Program Files\WinRAR\UnRAR.exe");
             (cfg!(windows) && p.is_file()).then_some(p)
@@ -214,20 +234,7 @@ pub async fn extract_raw(archive: &Path, dest: &Path) -> Result<(), String> {
         }
     }
     if is_split || (is_rar && is_multivolume(&first)) {
-        let Some(seven) = seven_zip else {
-            return Err(
-                "This is a split archive. Install 7-Zip to extract it: sudo pacman -S 7zip".into(),
-            );
-        };
-        return run(
-            Command::new(seven)
-                .arg("x")
-                .arg("-y")
-                .arg(format!("-o{}", dest.display()))
-                .arg(&first),
-            "7z",
-        )
-        .await;
+        return Err("This is a split archive, and 7-Zip is missing next to the launcher. Reinstall the launcher or install 7-Zip (7zz).".into());
     }
     // Windows 10/11 ship libarchive's bsdtar as tar.exe.
     let tar = if cfg!(windows) { "tar" } else { "bsdtar" };
@@ -335,5 +342,42 @@ mod tests {
     fn command_token() {
         assert!(is_archive(Path::new("x.ZIP")));
         assert!(!is_archive(Path::new("x.exe")));
+    }
+
+    /// Real extraction through the bundled 7-Zip: zip, 7z, tar.gz and a split 7z set. Skipped
+    /// when no `7z`/`7zz` is reachable (set PATH to include `binaries/` to run it).
+    #[tokio::test]
+    async fn extracts_with_seven_zip() {
+        let Some(seven) = paths::which("7z").or_else(|| paths::which("7zz")) else {
+            eprintln!("7-Zip not found; skipping");
+            return;
+        };
+        let work = std::env::temp_dir().join(format!("ol-extract-{}", uuid::Uuid::new_v4()));
+        let src = work.join("Game");
+        std::fs::create_dir_all(src.join("data")).unwrap();
+        std::fs::write(src.join("game.exe"), b"exe").unwrap();
+        // Incompressible data, so the split set really has several volumes.
+        let mut x: u32 = 0x9E37_79B9;
+        let noise: Vec<u8> = (0..300_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        std::fs::write(src.join("data/level.bin"), &noise).unwrap();
+        let make = |args: &[&str]| {
+            let status = std::process::Command::new(&seven).current_dir(&work).args(args).output().unwrap();
+            assert!(status.status.success(), "7z {:?}: {}", args, String::from_utf8_lossy(&status.stderr));
+        };
+        make(&["a", "-y", "game.zip", "Game"]);
+        make(&["a", "-y", "game.7z", "Game"]);
+        make(&["a", "-y", "-ttar", "game.tar", "Game"]);
+        make(&["a", "-y", "-tgzip", "game.tar.gz", "game.tar"]);
+        make(&["a", "-y", "-v100k", "split.7z", "Game"]);
+        assert!(work.join("split.7z.001").exists() && work.join("split.7z.002").exists());
+
+        for archive in ["game.zip", "game.7z", "game.tar.gz", "split.7z.002"] {
+            let out = work.join(format!("out-{archive}"));
+            let folder = extract_into(&work.join(archive), &out, None).await.unwrap_or_else(|e| panic!("{archive}: {e}"));
+            assert_eq!(std::fs::read(folder.join("game.exe")).unwrap(), b"exe", "{archive}");
+            assert_eq!(std::fs::metadata(folder.join("data/level.bin")).unwrap().len(), 300_000, "{archive}");
+            assert_eq!(folder.file_name().unwrap(), "Game", "{archive}: single top folder becomes the result");
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

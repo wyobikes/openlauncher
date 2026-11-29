@@ -22,10 +22,10 @@ Builds are on the [releases page](https://github.com/wyobikes/openlauncher/relea
 
 | Platform | Package | Needs |
 | --- | --- | --- |
-| Linux | Electron edition AppImage or `.deb` (see [below](#electron-edition)) | `aria2`, `libarchive-tools` (bsdtar). Recommended: `umu-launcher`, `unrar`, `7zip`, `gamescope` (for the in-game overlay). |
+| Linux | Electron edition AppImage or `.deb` (see [below](#electron-edition)) | Nothing to install: aria2, 7-Zip, umu-launcher and Syncthing are inside. `gamescope` is recommended for the in-game overlay. |
 | Windows 10 / 11 | Portable `.zip` | The WebView2 runtime, which Windows already includes. aria2, 7-Zip, Syncthing and PresentMon are in the zip. |
 
-The `.deb` declares those dependencies. For the AppImage, install them with your package manager first.
+The helper programs the launcher runs are bundled on both platforms, so the AppImage and the portable zip work as they are. On Linux, umu-launcher is a Python program and uses the system's `python3`, which every distribution has; if a distribution's own umu-launcher is installed, that copy is used instead of the bundled one.
 
 App data lives in `~/.openlauncher` on Linux and `C:\Users\<you>\.openlauncher` on Windows: the library, downloads staging, the browser profile, Syncthing's state, and logs.
 
@@ -111,4 +111,4 @@ cd electron && npm run dist
 
 Open Launcher is free software under the [GNU General Public License v3.0 or later](LICENSE).
 
-It bundles or downloads, unmodified, software by other people under their own licenses: [aria2](https://github.com/aria2/aria2) (GPL-2.0-or-later), [Syncthing](https://github.com/syncthing/syncthing) (MPL-2.0), [7-Zip](https://www.7-zip.org/) (LGPL-2.1 with the unRAR restriction), [PresentMon](https://github.com/GameTechDev/PresentMon) (MIT), [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (GPL-3.0), [Chromium](https://www.chromium.org/) (BSD and the licenses listed at `chrome://credits`), and [Tauri](https://tauri.app/) (MIT / Apache-2.0). Their license texts ship alongside the launcher.
+It bundles or downloads, unmodified, software by other people under their own licenses: [aria2](https://github.com/aria2/aria2) (GPL-2.0-or-later; on Linux the static build from [abcfy2/aria2-static-build](https://github.com/abcfy2/aria2-static-build)), [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (GPL-3.0, its zipapp build), [Syncthing](https://github.com/syncthing/syncthing) (MPL-2.0), [7-Zip](https://www.7-zip.org/) (LGPL-2.1 with the unRAR restriction), [PresentMon](https://github.com/GameTechDev/PresentMon) (MIT), [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (GPL-3.0), [Chromium](https://www.chromium.org/) (BSD and the licenses listed at `chrome://credits`), and [Tauri](https://tauri.app/) (MIT / Apache-2.0). Their license texts ship alongside the launcher.

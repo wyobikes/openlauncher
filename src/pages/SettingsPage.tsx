@@ -281,11 +281,10 @@ export default function SettingsPage({
         </table>
         <h3>Tools</h3>
         <ul className="tools">
-          <li className={info.aria2Available ? "ok-text" : "warn"}>aria2 {info.aria2Available ? (win ? "bundled, running" : "running") : win ? "missing (should be bundled)" : "missing: sudo pacman -S aria2"}</li>
-          {!win && <li className={info.umuAvailable ? "ok-text" : "muted"}>umu-launcher {info.umuAvailable ? "found" : "not installed (optional)"}</li>}
+          <li className={info.aria2Available ? "ok-text" : "warn"}>aria2 {info.aria2Available ? "bundled, running" : "missing (should be bundled next to the launcher)"}</li>
+          {!win && <li className={info.umuAvailable ? "ok-text" : "muted"}>umu-launcher {info.umuAvailable ? "bundled (the system's copy is used when installed)" : "missing (should be bundled)"}</li>}
           {!win && <li className={info.gamescopeAvailable ? "ok-text" : "muted"}>gamescope {info.gamescopeAvailable ? "found" : "not installed (needed for the in-game overlay): sudo pacman -S gamescope"}</li>}
-          <li className={info.unrarAvailable ? "ok-text" : "muted"}>unrar {info.unrarAvailable ? "found" : "not installed (needed for multi-part .rar)"}</li>
-          <li className={info.sevenZipAvailable ? "ok-text" : "muted"}>7-Zip {info.sevenZipAvailable ? (win ? "bundled" : "found") : win ? "missing (should be bundled)" : "not installed (needed for split .001 archives): sudo pacman -S 7zip"}</li>
+          <li className={info.sevenZipAvailable ? "ok-text" : "warn"}>7-Zip {info.sevenZipAvailable ? "bundled (zip, 7z, rar, split archives)" : "missing (should be bundled next to the launcher)"}</li>
         </ul>
       </section>
     </div>
