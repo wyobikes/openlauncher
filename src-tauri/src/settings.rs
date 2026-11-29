@@ -44,6 +44,8 @@ pub struct Settings {
     pub sync_port: u16,
     /// How this machine shows up on your other machines.
     pub device_name: String,
+    /// The in-game overlay: Guide-button menu and statistics HUD.
+    pub overlay: crate::overlay::OverlaySettings,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             sync_enabled: false,
             sync_port: 9999,
             device_name: crate::sync::default_device_name(),
+            overlay: Default::default(),
         }
     }
 }

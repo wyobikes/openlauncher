@@ -63,6 +63,7 @@ export default function App() {
       listen("library-changed", () => refreshGames()),
       listen<string>("download-ready", () => notify("A download finished extracting and is ready to add to your library.")),
       listen("proton-installed", () => notify("Proton installed.")),
+      listen<Settings>("settings-changed", (e) => setSettings(e.payload)),
     ];
     return () => {
       unlisten.forEach((p) => p.then((f) => f()));

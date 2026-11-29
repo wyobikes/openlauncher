@@ -56,7 +56,16 @@ features = ["rustls"]
 # Windows ad blocking hooks WebView2's request events (same versions Tauri uses).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = [
+    "Win32_System_Com", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_Graphics_Gdi",
+    # In-game overlay: controller polling, window tracking, GPU counters, and the NVML loader.
+    "Win32_UI_Input_XboxController", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Performance",
+    "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+] }
+# CPU load and memory for the in-game overlay.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# CPU and GPU temperatures, read from LibreHardwareMonitor's WMI namespace when that program is running.
+wmi = "0.18"
 
 [target.'cfg(windows)'.dependencies.reqwest]
 version = "0.13.5"

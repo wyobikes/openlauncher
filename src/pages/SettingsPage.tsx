@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, ProtonInstall, Runner, Settings, SystemInfo } from "../api";
+import { api, OverlayCorner, OverlayLevel, ProtonInstall, Runner, Settings, SystemInfo } from "../api";
 import DebridSettings from "../components/DebridSettings";
 
 export default function SettingsPage({
@@ -28,6 +28,8 @@ export default function SettingsPage({
   };
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setS((prev) => ({ ...prev, [key]: value }));
+  const setOverlay = (patch: Partial<Settings["overlay"]>) => setS((prev) => ({ ...prev, overlay: { ...prev.overlay, ...patch } }));
+  const [fpsNote, setFpsNote] = useState<string | null>(null);
   const dirty = JSON.stringify(s) !== JSON.stringify(settings);
 
   const pickLibrary = async () => {
@@ -100,6 +102,65 @@ export default function SettingsPage({
           />
           <div className="small muted">Used for games that have no launch options of their own.</div>
         </label>
+      </section>
+
+      <section className="card form">
+        <h3>In-game overlay</h3>
+        <div className="small muted">
+          Press the controller's Guide button (the Xbox button) while a game runs to open a menu over it: return to the
+          game, return to the desktop, or show statistics in a corner. Windows games never see the Guide button, so
+          nothing is taken from them.{" "}
+          {!win && "On Linux the overlay is not wired up yet."}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={s.overlay.enabled} onChange={(e) => setOverlay({ enabled: e.target.checked })} />
+          Watch the Guide button while a game is running
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={s.overlay.showStats} onChange={(e) => setOverlay({ showStats: e.target.checked })} />
+          Show statistics as soon as a game starts (the menu can turn them on and off at any time)
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span>Position</span>
+            <select value={s.overlay.position} onChange={(e) => setOverlay({ position: e.target.value as OverlayCorner })}>
+              <option value="top-left">Upper left</option>
+              <option value="top-right">Upper right</option>
+              <option value="bottom-left">Lower left</option>
+              <option value="bottom-right">Lower right</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Level of detail</span>
+            <select value={s.overlay.level} onChange={(e) => setOverlay({ level: e.target.value as OverlayLevel })}>
+              <option value="fps">FPS</option>
+              <option value="standard">FPS, CPU, GPU, RAM</option>
+              <option value="full">FPS, CPU + temperature, GPU + temperature, VRAM, RAM</option>
+            </select>
+          </label>
+        </div>
+        {win && (
+          <>
+            <div className="small muted">
+              Frame times come from Intel's PresentMon, which Windows only lets administrators and members of the
+              "Performance Log Users" group read. If the FPS shows a dash, add yourself to that group here (Windows will
+              ask for permission once), then sign out and back in. GPU figures come from the graphics driver or Windows'
+              own counters. CPU temperature needs LibreHardwareMonitor running; without it the field shows a dash.
+            </div>
+            <div className="actions">
+              <button
+                onClick={() =>
+                  run(async () => {
+                    setFpsNote(await api.overlayAllowFps());
+                  })
+                }
+              >
+                Allow FPS counter
+              </button>
+              {fpsNote && <span className="small ok-text">{fpsNote}</span>}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="card form">

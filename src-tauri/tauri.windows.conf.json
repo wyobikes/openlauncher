@@ -3,13 +3,15 @@
     "externalBin": [
       "binaries/openlauncher-syncthing",
       "binaries/aria2c",
-      "binaries/7z"
+      "binaries/7z",
+      "binaries/presentmon"
     ],
     "resources": {
       "../LICENSE": "licenses/OPEN-LAUNCHER-LICENSE.txt",
       "binaries/SYNCTHING-LICENSE.txt": "licenses/SYNCTHING-LICENSE.txt",
       "binaries/ARIA2-LICENSE.txt": "licenses/ARIA2-LICENSE.txt",
       "binaries/7ZIP-LICENSE.txt": "licenses/7ZIP-LICENSE.txt",
+      "binaries/PRESENTMON-LICENSE.txt": "licenses/PRESENTMON-LICENSE.txt",
       "../vendor/ubol/": "ubol/"
     },
     "targets": [

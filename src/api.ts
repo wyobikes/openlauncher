@@ -119,6 +119,18 @@ export interface Settings {
   syncEnabled: boolean;
   syncPort: number;
   deviceName: string;
+  overlay: OverlaySettings;
+}
+
+export type OverlayCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type OverlayLevel = "fps" | "standard" | "full";
+
+/** The in-game overlay: Guide-button menu and statistics HUD. */
+export interface OverlaySettings {
+  enabled: boolean;
+  showStats: boolean;
+  position: OverlayCorner;
+  level: OverlayLevel;
 }
 
 export type Provider = "realdebrid" | "torbox";
@@ -247,6 +259,8 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   systemInfo: () => invoke<SystemInfo>("system_info"),
+  overlaySet: (settings: OverlaySettings) => invoke<OverlaySettings>("overlay_set", { settings }),
+  overlayAllowFps: () => invoke<string>("overlay_allow_fps"),
 
   listGames: () => invoke<Game[]>("list_games"),
   runningGames: () => invoke<string[]>("running_games"),

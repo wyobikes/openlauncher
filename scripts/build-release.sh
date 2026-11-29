@@ -25,10 +25,10 @@ build_windows() {
     stage="$(mktemp -d)/OpenLauncher-${VERSION}-windows-x64"
     mkdir -p "$stage/licenses"
     cp "$out/open-launcher.exe" "$stage/Open Launcher.exe"
-    cp "$out/openlauncher-syncthing.exe" "$out/aria2c.exe" "$out/7z.exe" src-tauri/binaries/7z.dll "$stage/"
+    cp "$out/openlauncher-syncthing.exe" "$out/aria2c.exe" "$out/7z.exe" "$out/presentmon.exe" src-tauri/binaries/7z.dll "$stage/"
     cp -r vendor/ubol "$stage/ubol"
     cp LICENSE "$stage/licenses/OPEN-LAUNCHER-LICENSE.txt"
-    cp src-tauri/binaries/SYNCTHING-LICENSE.txt src-tauri/binaries/ARIA2-LICENSE.txt src-tauri/binaries/7ZIP-LICENSE.txt "$stage/licenses/"
+    cp src-tauri/binaries/SYNCTHING-LICENSE.txt src-tauri/binaries/ARIA2-LICENSE.txt src-tauri/binaries/7ZIP-LICENSE.txt src-tauri/binaries/PRESENTMON-LICENSE.txt "$stage/licenses/"
     cat > "$stage/README.txt" <<'EOF'
 Open Launcher for Windows (portable)
 
@@ -36,6 +36,7 @@ Unzip anywhere and run "Open Launcher.exe". Keep the other .exe files next to it
   openlauncher-syncthing.exe  - device sync (saves, copying games between PCs)
   aria2c.exe                  - download engine
   7z.exe, 7z.dll              - archive extraction (7-Zip)
+  presentmon.exe              - frame times for the in-game overlay's FPS counter (Intel PresentMon)
   ubol\                       - uBlock Origin Lite for the built-in browser
 
 The browser (official Chromium, about 350 MB) downloads automatically the first time you open it.

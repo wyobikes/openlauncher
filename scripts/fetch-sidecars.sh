@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download the helper programs bundled with Open Launcher (Tauri "externalBin").
 #   ./scripts/fetch-sidecars.sh linux     Syncthing for Linux
-#   ./scripts/fetch-sidecars.sh windows   Syncthing + aria2 for Windows
+#   ./scripts/fetch-sidecars.sh windows   Syncthing + aria2 + 7-Zip + PresentMon for Windows
 # On Linux, aria2, bsdtar and umu-launcher come from the system's packages instead.
 set -euo pipefail
 
@@ -15,6 +15,9 @@ SEVENZIP_VERSION="26.06"
 # sha256 of the official 7-Zip x64 installer and Linux build (from the GitHub release).
 SEVENZIP_WIN_SHA256="9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
 SEVENZIP_LINUX_SHA256="2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e"
+# PresentMon (MIT, Intel): frame times for the in-game overlay's FPS counter on Windows.
+PRESENTMON_VERSION="2.6.0"
+PRESENTMON_WIN_SHA256="b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af"
 
 TARGET="${1:-linux}"
 cd "$(dirname "$0")/.."
@@ -99,6 +102,24 @@ fetch_7zip_windows() {
     echo "Installed $out and 7z.dll"
 }
 
+fetch_presentmon_windows() {
+    local out="${BIN}/presentmon-x86_64-pc-windows-msvc.exe"
+    if [[ -f "$out" && -f "$out.version" && "$(cat "$out.version")" == "$PRESENTMON_VERSION" ]]; then
+        echo "PresentMon ${PRESENTMON_VERSION} (windows) already present"
+        return
+    fi
+    local base="https://github.com/GameTechDev/PresentMon/releases/download/v${PRESENTMON_VERSION}"
+    echo "Downloading PresentMon ${PRESENTMON_VERSION}…"
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/presentmon.exe" "${base}/PresentMon-${PRESENTMON_VERSION}-x64.exe"
+    echo "${PRESENTMON_WIN_SHA256}  ${WORK}/presentmon.exe" | sha256sum -c --quiet
+    curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "${WORK}/presentmon-license.txt" \
+        "https://raw.githubusercontent.com/GameTechDev/PresentMon/v${PRESENTMON_VERSION}/LICENSE.txt"
+    install -m 0755 "${WORK}/presentmon.exe" "$out"
+    echo "$PRESENTMON_VERSION" > "$out.version"
+    install -m 0644 "${WORK}/presentmon-license.txt" "${BIN}/PRESENTMON-LICENSE.txt"
+    echo "Installed $out ($(du -h "$out" | cut -f1))"
+}
+
 # uBlock Origin Lite (GPL-3.0), loaded into the bundled Chromium.
 fetch_ubol() {
     local out="vendor/ubol"
@@ -132,6 +153,7 @@ case "$TARGET" in
         fetch_syncthing windows zip x86_64-pc-windows-msvc .exe
         fetch_aria2_windows
         fetch_7zip_windows
+        fetch_presentmon_windows
         fetch_ubol
         ;;
     *) echo "usage: $0 linux|windows" >&2; exit 2 ;;

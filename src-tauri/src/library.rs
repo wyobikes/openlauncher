@@ -859,6 +859,7 @@ async fn launch(
             g.last_played = Some(paths::now_secs());
         }
         save(&state);
+        crate::overlay::game_started(app, id, &game.name, pid as u32);
     }
     crate::emit_ui(
         &app,
@@ -901,6 +902,7 @@ async fn launch(
         let elapsed = started.elapsed().as_secs();
         let state = app.state::<AppState>();
         state.running.lock().unwrap().remove(&id);
+        crate::overlay::game_exited(&app, &id);
         if track {
             if let Some(g) = state
                 .library

@@ -9,6 +9,9 @@ mod debrid;
 mod downloads;
 mod extract;
 mod library;
+mod overlay;
+#[cfg(windows)]
+mod overlay_win;
 mod paths;
 mod proton;
 mod settings;
@@ -117,6 +120,11 @@ pub fn run() {
             settings::get_settings,
             settings::save_settings,
             settings::system_info,
+            overlay::overlay_state,
+            overlay::overlay_set,
+            overlay::overlay_menu,
+            overlay::overlay_action,
+            overlay::overlay_allow_fps,
             library::list_games,
             library::running_games,
             library::add_game,
