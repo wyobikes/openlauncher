@@ -144,6 +144,8 @@ pub struct SystemInfo {
     aria2_available: bool,
     unrar_available: bool,
     seven_zip_available: bool,
+    /// Linux: gamescope, which the in-game overlay runs games inside.
+    gamescope_available: bool,
     base_dir: String,
     prefixes_dir: String,
     compat_tools_dir: String,
@@ -158,6 +160,7 @@ pub fn system_info(state: State<'_, AppState>) -> SystemInfo {
         aria2_available: state.aria2.is_some(),
         unrar_available: paths::which("unrar").is_some(),
         seven_zip_available: paths::which("7z").is_some() || paths::which("7zz").is_some(),
+        gamescope_available: paths::which("gamescope").is_some(),
         base_dir: paths::base().display().to_string(),
         prefixes_dir: paths::prefixes().display().to_string(),
         compat_tools_dir: paths::compat_tools().display().to_string(),

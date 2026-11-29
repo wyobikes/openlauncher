@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::AppState;
 
@@ -94,14 +94,14 @@ pub struct Stats {
 }
 
 /// What the overlay webview needs to draw itself; sent on request and whenever it changes.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayState {
     pub game_id: String,
     pub game_name: String,
     pub settings: OverlaySettings,
     pub menu_open: bool,
-    pub os: &'static str,
+    pub os: String,
 }
 
 struct Session {
@@ -124,14 +124,61 @@ fn current_state(app: &AppHandle) -> Option<OverlayState> {
         game_name: s.game_name.clone(),
         settings: settings(app),
         menu_open: s.menu_open,
-        os: std::env::consts::OS,
+        os: std::env::consts::OS.to_string(),
     })
 }
 
+/// Whether the overlay is turned on in the settings.
+pub fn enabled(app: &AppHandle) -> bool {
+    settings(app).enabled
+}
+
+/// Send an event to the overlay webview, wherever it lives: a window of this process on Windows,
+/// the helper process inside gamescope on Linux.
+pub fn emit_overlay<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        crate::overlay_linux::send_event(event, serde_json::to_value(payload).unwrap_or(serde_json::Value::Null));
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use tauri::Emitter;
+        let _ = app.emit_to("overlay", event, payload);
+    }
+}
+
 /// Tell the overlay webview the state changed (a no-op when there is no overlay window).
-fn push_state(app: &AppHandle) {
+pub fn push_state(app: &AppHandle) {
     if let Some(state) = current_state(app) {
-        let _ = app.emit_to("overlay", "overlay-state", state);
+        emit_overlay(app, "overlay-state", state);
+    }
+}
+
+/// On Linux this binary also runs as the overlay helper inside gamescope; its webview's commands
+/// are forwarded to the launcher instead of being handled here.
+fn forward(message: serde_json::Value) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::overlay_linux::helper::active() && crate::overlay_linux::helper::send(message)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = message;
+        false
+    }
+}
+
+/// Linux: the command prefix that runs the game inside gamescope with the overlay, if any.
+pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::overlay_linux::launch_wrapper(app)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        None
     }
 }
 
@@ -155,10 +202,14 @@ pub fn game_started(app: &AppHandle, game_id: &str, game_name: &str, pid: u32) {
     crate::paths::applog(&format!("overlay: starting for {game_name} (pid {pid})"));
     #[cfg(windows)]
     crate::overlay_win::start(app.clone(), game_id.to_string(), pid);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    if !crate::overlay_linux::start(app.clone(), game_id.to_string(), pid) {
+        // The game was not started inside gamescope (not installed), so there is nothing to draw on.
+        SESSION.lock().unwrap().take();
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = pid;
-        eprintln!("overlay: not available on this platform yet");
         SESSION.lock().unwrap().take();
     }
 }
@@ -176,6 +227,8 @@ pub fn game_exited(app: &AppHandle, game_id: &str) {
     crate::paths::applog("overlay: game exited, taking the overlay down");
     #[cfg(windows)]
     crate::overlay_win::stop(app);
+    #[cfg(target_os = "linux")]
+    crate::overlay_linux::stop(app);
     let _ = app;
     SESSION.lock().unwrap().take();
 }
@@ -184,6 +237,8 @@ pub fn game_exited(app: &AppHandle, game_id: &str) {
 pub fn shutdown(app: &AppHandle) {
     #[cfg(windows)]
     crate::overlay_win::stop(app);
+    #[cfg(target_os = "linux")]
+    crate::overlay_linux::stop(app);
     let _ = app;
     SESSION.lock().unwrap().take();
 }
@@ -198,7 +253,9 @@ pub fn toggle_menu(app: &AppHandle) {
     };
     #[cfg(windows)]
     crate::overlay_win::set_menu_open(app, open);
-    let _ = app.emit_to("overlay", "overlay-menu", open);
+    #[cfg(target_os = "linux")]
+    crate::overlay_linux::set_menu_open(app, open);
+    emit_overlay(app, "overlay-menu", open);
     push_state(app);
 }
 
@@ -214,6 +271,10 @@ pub fn pause_wanted(app: &AppHandle) -> bool {
 
 #[tauri::command]
 pub fn overlay_state(app: AppHandle) -> Option<OverlayState> {
+    #[cfg(target_os = "linux")]
+    if crate::overlay_linux::helper::active() {
+        return crate::overlay_linux::helper::state().and_then(|v| serde_json::from_value(v).ok());
+    }
     current_state(&app)
 }
 
@@ -221,6 +282,9 @@ pub fn overlay_state(app: AppHandle) -> Option<OverlayState> {
 /// to the running overlay at once.
 #[tauri::command]
 pub fn overlay_set(app: AppHandle, settings: OverlaySettings) -> Result<OverlaySettings, String> {
+    if forward(serde_json::json!({ "cmd": "set", "settings": settings })) {
+        return Ok(settings);
+    }
     let saved = {
         let state = app.state::<AppState>();
         let mut current = state.settings.lock().unwrap();
@@ -231,6 +295,8 @@ pub fn overlay_set(app: AppHandle, settings: OverlaySettings) -> Result<OverlayS
     crate::emit_ui(&app, "settings-changed", &saved);
     #[cfg(windows)]
     crate::overlay_win::settings_changed(&app);
+    #[cfg(target_os = "linux")]
+    crate::overlay_linux::settings_changed(&app);
     push_state(&app);
     Ok(settings)
 }
@@ -238,6 +304,9 @@ pub fn overlay_set(app: AppHandle, settings: OverlaySettings) -> Result<OverlayS
 /// The overlay webview opened or closed the menu itself (B button, "Return to game").
 #[tauri::command]
 pub fn overlay_menu(app: AppHandle, open: bool) {
+    if forward(serde_json::json!({ "cmd": "menu", "open": open })) {
+        return;
+    }
     let changed = {
         let mut session = SESSION.lock().unwrap();
         match session.as_mut() {
@@ -251,7 +320,9 @@ pub fn overlay_menu(app: AppHandle, open: bool) {
     if changed {
         #[cfg(windows)]
         crate::overlay_win::set_menu_open(&app, open);
-        let _ = app.emit_to("overlay", "overlay-menu", open);
+        #[cfg(target_os = "linux")]
+        crate::overlay_linux::set_menu_open(&app, open);
+        emit_overlay(&app, "overlay-menu", open);
         push_state(&app);
     }
 }
@@ -259,11 +330,16 @@ pub fn overlay_menu(app: AppHandle, open: bool) {
 /// A menu item that the platform has to carry out.
 #[tauri::command]
 pub fn overlay_action(app: AppHandle, action: String) -> Result<(), String> {
+    if forward(serde_json::json!({ "cmd": "action", "action": action })) {
+        return Ok(());
+    }
     match action.as_str() {
         "desktop" => {
             overlay_menu(app.clone(), false);
             #[cfg(windows)]
             crate::overlay_win::return_to_desktop(&app);
+            #[cfg(target_os = "linux")]
+            crate::overlay_linux::return_to_desktop(&app);
             Ok(())
         }
         other => Err(format!("Unknown overlay action {other}")),

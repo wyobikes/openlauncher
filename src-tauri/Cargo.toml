@@ -79,3 +79,7 @@ gio = "0.18"
 glib = "0.18"
 gtk = "0.18"
 webkit2gtk-sys = { version = "2.0", features = ["v2_24"] }
+# In-game overlay on Linux: the controller's Guide button straight from the kernel, and the
+# X11 properties gamescope reads to treat our window as an overlay.
+evdev = "0.13"
+x11 = { version = "2", features = ["xlib"] }

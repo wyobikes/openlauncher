@@ -609,8 +609,9 @@ fn build_command(
     proton_dir: &Path,
     runner: Runner,
     launch_options: &str,
+    wrapper: Option<Vec<String>>,
 ) -> (Command, String) {
-    let (argv, mut env): (Vec<String>, Vec<(String, String)>) = match runner {
+    let (mut argv, mut env): (Vec<String>, Vec<(String, String)>) = match runner {
         Runner::Umu => {
             let umu = paths::which("umu-run").unwrap_or_else(|| "umu-run".into());
             (
@@ -674,6 +675,12 @@ fn build_command(
             )
         }
     };
+
+    // The in-game overlay runs the game inside gamescope (see overlay_linux.rs).
+    if let Some(mut prefix) = wrapper {
+        prefix.append(&mut argv);
+        argv = prefix;
+    }
 
     if game.debug_log {
         env.push(("PROTON_LOG".into(), "1".into()));
@@ -788,7 +795,8 @@ async fn launch(
         if !track || looks_like_installer(&stem) {
             game_for_cmd.umu_id = "0".into();
         }
-        let (mut cmd, shown) = build_command(&game_for_cmd, &exe, &proton_dir, runner, &options);
+        let wrapper = if track { crate::overlay::launch_wrapper(app) } else { None };
+        let (mut cmd, shown) = build_command(&game_for_cmd, &exe, &proton_dir, runner, &options, wrapper);
         cmd.process_group(0);
         let line = format!("runner: {runner:?}\n[open-launcher] proton: {}", proton_dir.display());
         (cmd, shown, line, proton_dir)

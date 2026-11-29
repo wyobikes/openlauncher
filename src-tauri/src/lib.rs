@@ -10,6 +10,8 @@ mod downloads;
 mod extract;
 mod library;
 mod overlay;
+#[cfg(target_os = "linux")]
+mod overlay_linux;
 #[cfg(windows)]
 mod overlay_win;
 mod paths;
@@ -58,6 +60,13 @@ pub fn run() {
         paths::applog(&format!("panic on thread '{thread}' at {location}: {message}"));
         default_hook(info);
     }));
+    let context = tauri::generate_context!();
+    // Linux: gamescope starts this same binary as the overlay helper for a game (see overlay_linux.rs).
+    #[cfg(target_os = "linux")]
+    if let Some(args) = overlay_linux::helper::args() {
+        overlay_linux::helper::main(args, context);
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -206,7 +215,7 @@ pub fn run() {
             browser::browser_action,
             browser::browser_clear_data,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|app, event| {

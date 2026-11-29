@@ -108,9 +108,10 @@ export default function SettingsPage({
         <h3>In-game overlay</h3>
         <div className="small muted">
           Press the controller's Guide button (the Xbox button) while a game runs to open a menu over it: return to the
-          game, return to the desktop, or show statistics in a corner. Windows games never see the Guide button, so
-          nothing is taken from them.{" "}
-          {!win && "On Linux the overlay is not wired up yet."}
+          game, return to the desktop, or show statistics in a corner.{" "}
+          {win
+            ? "Windows games never see the Guide button, so nothing is taken from them."
+            : "The game runs inside gamescope, and the launcher holds the controller while the menu is open, so the game gets none of those presses."}
         </div>
         <label className="check">
           <input type="checkbox" checked={s.overlay.enabled} onChange={(e) => setOverlay({ enabled: e.target.checked })} />
@@ -120,12 +121,21 @@ export default function SettingsPage({
           <input type="checkbox" checked={s.overlay.showStats} onChange={(e) => setOverlay({ showStats: e.target.checked })} />
           Show statistics as soon as a game starts (the menu can turn them on and off at any time)
         </label>
+        {win && (
         <label className="check">
           <input type="checkbox" checked={s.overlay.pauseGame} onChange={(e) => setOverlay({ pauseGame: e.target.checked })} />
           Pause the game while the menu is open. Windows gives controller input to every program that asks for it, so
           without this your button presses in the menu also reach the game. The game is frozen in place and continues
           the moment the menu closes; turn this off for online games that drop the connection when paused.
         </label>
+        )}
+        {!win && (
+          <div className="small muted">
+            Needs gamescope{info.gamescopeAvailable ? ", which is installed" : ", which is not installed: sudo pacman -S gamescope (Arch) or sudo apt install gamescope (Debian, Ubuntu)"}.
+            FPS comes from gamescope's own frame timings, GPU figures from the amdgpu or NVIDIA driver, temperatures from
+            the kernel's sensors. Without gamescope, games run as before and the overlay stays off.
+          </div>
+        )}
         <div className="field-row">
           <label className="field">
             <span>Position</span>
@@ -273,6 +283,7 @@ export default function SettingsPage({
         <ul className="tools">
           <li className={info.aria2Available ? "ok-text" : "warn"}>aria2 {info.aria2Available ? (win ? "bundled, running" : "running") : win ? "missing (should be bundled)" : "missing: sudo pacman -S aria2"}</li>
           {!win && <li className={info.umuAvailable ? "ok-text" : "muted"}>umu-launcher {info.umuAvailable ? "found" : "not installed (optional)"}</li>}
+          {!win && <li className={info.gamescopeAvailable ? "ok-text" : "muted"}>gamescope {info.gamescopeAvailable ? "found" : "not installed (needed for the in-game overlay): sudo pacman -S gamescope"}</li>}
           <li className={info.unrarAvailable ? "ok-text" : "muted"}>unrar {info.unrarAvailable ? "found" : "not installed (needed for multi-part .rar)"}</li>
           <li className={info.sevenZipAvailable ? "ok-text" : "muted"}>7-Zip {info.sevenZipAvailable ? (win ? "bundled" : "found") : win ? "missing (should be bundled)" : "not installed (needed for split .001 archives): sudo pacman -S 7zip"}</li>
         </ul>

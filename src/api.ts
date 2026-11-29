@@ -189,6 +189,7 @@ export interface SystemInfo {
   aria2Available: boolean;
   unrarAvailable: boolean;
   sevenZipAvailable: boolean;
+  gamescopeAvailable: boolean;
   baseDir: string;
   prefixesDir: string;
   compatToolsDir: string;

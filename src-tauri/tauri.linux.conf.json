@@ -17,7 +17,8 @@
         "recommends": [
           "umu-launcher",
           "unrar",
-          "7zip"
+          "7zip",
+          "gamescope"
         ]
       }
     }

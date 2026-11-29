@@ -546,7 +546,7 @@ fn input(app: AppHandle, live: Arc<Live>) {
                 }
             };
             let send = |what: &str| {
-                let _ = app.emit_to("overlay", "overlay-input", what);
+                crate::overlay::emit_overlay(&app, "overlay-input", what);
             };
             if let Some(d) = dir(pressed) {
                 send(d);
@@ -1042,7 +1042,7 @@ fn stats(app: AppHandle, live: Arc<Live>) {
             }
         }
         if stats != last {
-            let _ = app.emit_to("overlay", "overlay-stats", &stats);
+            crate::overlay::emit_overlay(&app, "overlay-stats", &stats);
             last = stats;
         }
     }
