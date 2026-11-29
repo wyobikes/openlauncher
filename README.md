@@ -9,7 +9,7 @@ Open Launcher is experimental and at version 0.1.0. Expect rough edges.
 - **Library.** Add games from a folder, pick the executable, and launch them. On Linux each game gets its own Proton prefix, run through [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) inside the Steam Linux Runtime, the same way Steam does, or directly through Proton's own script. Games are matched against Steam to pull in names and artwork.
 - **Downloads.** A download manager built on [aria2](https://aria2.github.io/): several connections per file, pause and resume, retries for VPNs and weak connections. Archives are extracted automatically with bsdtar or 7-Zip, multi-part archives are handled, and a finished download can be added to the library in one step.
 - **Browser.** A bundled, unmodified Chromium with its own profile, uBlock Origin Lite, and a small companion extension that hands downloads and magnet links to the launcher, with the site's cookies and referrer, so links that need a login still work. If a host refuses the fast downloader, the browser downloads the file itself and the launcher picks it up. On Windows the browser is docked inside the launcher. On Linux it opens in its own window, and the download handoff to the launcher is not complete yet, so Linux users should run the [Electron edition](#electron-edition) for now. Chromium is downloaded from Google's build server the first time you open it (about 150 MB) and is not shipped inside the launcher.
-- **In-game overlay.** Press the controller's Guide button (the Xbox button) while a game runs and a menu opens over it: return to the game, return to the desktop, or show statistics in a corner of your choice, at one of three levels, from FPS alone up to FPS, CPU and GPU load and temperature, video memory and RAM. Windows games never see the Guide button, so nothing is taken from them. On Windows today; Linux follows through gamescope and MangoHud.
+- **In-game overlay.** Press the controller's Guide button (the Xbox button) while a game runs and a menu opens over it: return to the game, return to the desktop, or show statistics in a corner. See [In-game overlay](#in-game-overlay).
 - **Debrid.** Link a [Real-Debrid](https://real-debrid.com/) or [TorBox](https://torbox.app/) account and magnet links and one-click-hoster links are fetched through it.
 - **Devices.** Pair your machines over [Syncthing](https://syncthing.net/), copy games between them without re-downloading, and keep saves in sync. Everything stays on your own devices; there is no server.
 - **Saves.** Save locations are detected automatically, backed up, and synced between paired devices.
@@ -31,7 +31,28 @@ App data lives in `~/.openlauncher` on Linux and `C:\Users\<you>\.openlauncher` 
 
 The first time device sync is turned on, Windows Firewall asks to allow the launcher and Syncthing. Allow them on private networks.
 
-The overlay's FPS counter reads frame times through Intel's PresentMon, which Windows only lets administrators and members of the "Performance Log Users" group do. If the FPS shows a dash, open Settings, In-game overlay, and choose "Allow FPS counter": Windows asks for permission once, and the change takes effect after you sign out and back in. GPU load and memory come from the NVIDIA driver or Windows' own counters, and only the NVIDIA driver reports a GPU temperature. CPU temperature, and GPU temperature on AMD and Intel, are shown when [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) is running with its Options, Remote Web Server turned on (port 8085), since Windows offers no other way to read them without a driver; the menu's statistics page says where each figure comes from. While the menu is open the game is paused, because Windows hands controller input to every program and the menu's presses would otherwise reach the game too; this can be turned off in Settings for online games. The overlay floats over games that run borderless or with Windows' fullscreen optimizations, which is the default; a game in old-style exclusive fullscreen hides it.
+## In-game overlay
+
+Press the controller's Guide button (the Xbox button) while a game is running. A menu opens over the game, in the launcher's own look, with three items:
+
+- **Return to game** closes the menu.
+- **Return to desktop** minimizes the game and brings the launcher forward.
+- **Display statistics** turns the statistics on or off, picks the corner they sit in (upper left, upper right, lower left, lower right), and the level of detail: FPS alone; FPS with CPU load, GPU load and RAM; or everything, which adds CPU and GPU temperature and video memory in use.
+
+The D-pad or left stick moves, A selects, B goes back, and the Xbox button closes the menu. Arrow keys, Enter and Escape work too. Choices apply at once and are kept, and the same settings are on the Settings page under "In-game overlay".
+
+**How it works on Windows.** The launcher follows the game's window with a transparent, click-through window laid exactly over it, so the statistics never take input or focus from the game. Windows games never see the Guide button through XInput, so claiming it costs them nothing. While the menu is open the game is paused, because Windows hands controller input to every program that asks for it and the menu's button presses would otherwise reach the game as well; the game continues the moment the menu closes. For online games that drop the connection when paused, this can be turned off in Settings.
+
+**Where the numbers come from.**
+
+- *FPS* comes from Intel's PresentMon, bundled with the launcher. Windows only lets administrators and members of the "Performance Log Users" group read frame times. If the FPS shows a dash, open Settings, In-game overlay, and choose "Allow FPS counter": Windows asks for permission once, and it takes effect after you sign out and back in.
+- *GPU load and video memory* come from the NVIDIA driver when it is present, otherwise from Windows' own GPU counters, the same ones Task Manager shows.
+- *Temperatures* are available when [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) is installed and running with its Remote Web Server turned on (Options menu; leave the port at 8085). The overlay reads its sensors from there and shows CPU temperature, and GPU temperature on AMD and Intel cards. Windows itself offers no way to read a CPU temperature without a driver, so without LibreHardwareMonitor those fields show a dash. NVIDIA cards report their own GPU temperature through the driver either way.
+- *CPU load and RAM* come from Windows.
+
+The menu's statistics page lists which of these sources were found on your machine.
+
+**Limits.** The overlay floats over games that run borderless or with Windows' fullscreen optimizations, which is the default; a game in old-style exclusive fullscreen hides it. If a game's launcher process exits after starting the real game, the launcher treats the game as stopped and the overlay stops with it. On Linux the overlay is not wired up yet; the plan is gamescope with MangoHud behind the same menu.
 
 ## Build from source
 
