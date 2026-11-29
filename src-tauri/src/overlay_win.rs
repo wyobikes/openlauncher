@@ -812,28 +812,100 @@ fn vram_total() -> Option<u64> {
     }
 }
 
-/// Temperatures from LibreHardwareMonitor (or OpenHardwareMonitor), which publish their
-/// sensors over WMI while running. Windows itself offers no CPU temperature without a driver.
-struct HardwareMonitor {
-    connection: wmi::WMIConnection,
+/// Temperatures from LibreHardwareMonitor, which is the only way to read a CPU temperature on
+/// Windows without writing a driver. Versions up to 0.9.3 published their sensors over WMI;
+/// 0.9.5 and later dropped that, and offer only the "Remote Web Server" (Options menu), a JSON
+/// page on port 8085. Both are tried, the web server first.
+enum HardwareMonitor {
+    Web { client: reqwest::Client, url: String },
+    Wmi(wmi::WMIConnection),
+}
+
+/// A CPU temperature sensor worth showing, by the name LibreHardwareMonitor gives it.
+fn preferred_cpu_sensor(name: &str) -> bool {
+    ["CPU Package", "Core (Tctl/Tdie)", "CPU Die (average)", "Core Max", "CPU Core"].contains(&name)
+}
+
+/// The number at the front of a value such as "45.0 °C" (or "45,0 °C" in some locales).
+fn leading_number(text: &str) -> Option<f32> {
+    let digits: String = text.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-').collect();
+    digits.replace(',', ".").parse().ok()
 }
 
 impl HardwareMonitor {
     fn connect() -> Option<Self> {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok()?;
+        for port in [8085u16] {
+            let url = format!("http://127.0.0.1:{port}/data.json");
+            let probe = tauri::async_runtime::block_on(client.get(&url).send());
+            if probe.is_ok_and(|r| r.status().is_success()) {
+                return Some(Self::Web { client, url });
+            }
+        }
         for namespace in ["root\\LibreHardwareMonitor", "root\\OpenHardwareMonitor"] {
             if let Ok(connection) = wmi::WMIConnection::with_namespace_path(namespace) {
-                return Some(Self { connection });
+                return Some(Self::Wmi(connection));
             }
         }
         None
     }
 
+    fn describe(&self) -> &'static str {
+        match self {
+            Self::Web { .. } => "LibreHardwareMonitor (its web server on port 8085)",
+            Self::Wmi(_) => "LibreHardwareMonitor (WMI)",
+        }
+    }
+
     /// (CPU °C, GPU °C).
     fn read(&self) -> (Option<f32>, Option<f32>) {
+        match self {
+            Self::Web { client, url } => self.read_web(client, url),
+            Self::Wmi(connection) => Self::read_wmi(connection),
+        }
+    }
+
+    fn read_web(&self, client: &reqwest::Client, url: &str) -> (Option<f32>, Option<f32>) {
+        let Ok(response) = tauri::async_runtime::block_on(client.get(url).send()) else { return (None, None) };
+        let Ok(root) = tauri::async_runtime::block_on(response.json::<serde_json::Value>()) else { return (None, None) };
+        // Every node: {Text, Value, Type, SensorId, Children}. Sensors carry Type and SensorId,
+        // such as "/intelcpu/0/temperature/0" or "/gpu-nvidia/0/temperature/0".
+        let mut cpu = None;
+        let mut cpu_fallback = None;
+        let mut gpu = None;
+        let mut gpu_fallback = None;
+        let mut stack = vec![&root];
+        while let Some(node) = stack.pop() {
+            if let Some(children) = node.get("Children").and_then(|c| c.as_array()) {
+                stack.extend(children.iter());
+            }
+            if node.get("Type").and_then(|t| t.as_str()) != Some("Temperature") {
+                continue;
+            }
+            let id = node.get("SensorId").and_then(|v| v.as_str()).unwrap_or("");
+            let name = node.get("Text").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(value) = node.get("Value").and_then(|v| v.as_str()).and_then(leading_number) else { continue };
+            if id.contains("cpu") {
+                if preferred_cpu_sensor(name) {
+                    cpu.get_or_insert(value);
+                } else {
+                    cpu_fallback.get_or_insert(value);
+                }
+            } else if id.contains("gpu") {
+                if name == "GPU Core" {
+                    gpu.get_or_insert(value);
+                } else {
+                    gpu_fallback.get_or_insert(value);
+                }
+            }
+        }
+        (cpu.or(cpu_fallback), gpu.or(gpu_fallback))
+    }
+
+    fn read_wmi(connection: &wmi::WMIConnection) -> (Option<f32>, Option<f32>) {
         use std::collections::HashMap;
         use wmi::Variant;
-        let rows: Vec<HashMap<String, Variant>> = self
-            .connection
+        let rows: Vec<HashMap<String, Variant>> = connection
             .raw_query("SELECT Name, Parent, Value FROM Sensor WHERE SensorType = 'Temperature'")
             .unwrap_or_default();
         let text = |row: &HashMap<String, Variant>, key: &str| match row.get(key) {
@@ -853,7 +925,7 @@ impl HardwareMonitor {
             let name = text(row, "Name");
             let Some(v) = value(row) else { continue };
             if parent.contains("cpu") {
-                if ["CPU Package", "Core (Tctl/Tdie)", "CPU Die (average)", "Core Max"].contains(&name.as_str()) {
+                if preferred_cpu_sensor(&name) {
                     cpu = Some(v);
                 } else if cpu_fallback.is_none() {
                     cpu_fallback = Some(v);
@@ -887,8 +959,8 @@ fn stats(app: AppHandle, live: Arc<Live>) {
             (None, None) => "GPU: no source found (neither the NVIDIA driver library nor Windows' GPU counters).".to_string(),
         },
         match &monitor {
-            Some(_) => "CPU temperature (and GPU temperature on AMD and Intel): LibreHardwareMonitor.".to_string(),
-            None => "CPU temperature: none. Windows cannot read it without a driver; run LibreHardwareMonitor (free) and it is picked up, along with AMD and Intel GPU temperatures.".to_string(),
+            Some(m) => format!("CPU temperature (and GPU temperature on AMD and Intel): {}.", m.describe()),
+            None => "CPU temperature: none. Windows cannot read it without a driver. Run LibreHardwareMonitor with Options > Remote Web Server turned on (port 8085) and it is picked up, along with AMD and Intel GPU temperatures.".to_string(),
         },
         if system.is_some() { "CPU load and RAM: Windows.".to_string() } else { "CPU load and RAM: could not be read.".to_string() },
     ];

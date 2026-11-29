@@ -152,8 +152,9 @@ export default function SettingsPage({
               "Performance Log Users" group read. If the FPS shows a dash, add yourself to that group here (Windows will
               ask for permission once), then sign out and back in. GPU figures come from the graphics driver or Windows'
               own counters, and only NVIDIA's driver reports a temperature. For CPU temperature, and GPU temperature on AMD and
-              Intel, run LibreHardwareMonitor; Windows has no other way to read them. The menu's statistics page lists
-              where each figure comes from on this machine.
+              Intel, run LibreHardwareMonitor with its Options, Remote Web Server turned on (the default port, 8085);
+              Windows has no other way to read them. The menu's statistics page lists where each figure comes from on
+              this machine.
             </div>
             <div className="actions">
               <button
