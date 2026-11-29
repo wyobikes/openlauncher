@@ -124,7 +124,7 @@ pub fn run() {
                 )?;
                 tauri::async_runtime::spawn(companion::start(app.handle().clone()));
             }
-            library::migrate_prefix_names(&app.state::<AppState>());
+            library::settle_prefixes(&app.state::<AppState>());
 
             downloads::start(app.handle().clone());
             // Ad blocking is uBlock Origin Lite inside the bundled Chromium now; the old

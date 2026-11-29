@@ -615,6 +615,15 @@ async fn upkeep_once(app: &AppHandle, rt: &Runtime, n: u64) -> Result<(), String
                     t.new_game_id = Some(game_id);
                     let _ = rt.delete(&format!("/rest/config/folders/{}", t.folder_id)).await;
                     let _ = std::fs::remove_dir_all(t.dest.join(".stfolder"));
+                    // A game that came with its prefix was received under its name; now that
+                    // Syncthing has let go of the folder it can take its permanent ID-named place.
+                    if let Some(id) = &t.new_game_id {
+                        let state = app.state::<AppState>();
+                        if let Err(e) = library::adopt_prefix(&state, id) {
+                            paths::applog(&format!("prefix of copied game {id} not moved to its ID folder: {e}"));
+                        }
+                        library::refresh_prefix_links(&state);
+                    }
                 }
                 Err(e) => {
                     t.state = "error".into();

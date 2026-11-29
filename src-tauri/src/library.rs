@@ -119,7 +119,7 @@ pub fn create_game(
     } else {
         name.trim().to_string()
     };
-    let prefix = prefix_path_for(&name, None);
+    let prefix = paths::prefixes().join(&id);
     #[cfg(unix)]
     std::fs::create_dir_all(&prefix).map_err(|e| format!("Can't create prefix: {e}"))?;
     let game = Game {
@@ -145,6 +145,7 @@ pub fn create_game(
     };
     state.library.lock().unwrap().push(game.clone());
     save(state);
+    refresh_prefix_links(state);
     Ok(game)
 }
 
@@ -199,60 +200,140 @@ pub fn update_game(state: State<'_, AppState>, update: GameUpdate) -> Result<Gam
         game.clone()
     };
     save(&state);
-    let _ = rename_prefix(&state, &game.id);
+    refresh_prefix_links(&state);
     find_game(&state, &game.id)
 }
 
-/// `~/.openlauncher/prefixes/<Game Name>`, made unique. `current` is the game's existing
-/// prefix, which doesn't count as a clash with itself.
-fn prefix_path_for(name: &str, current: Option<&Path>) -> PathBuf {
-    let wanted = paths::prefixes().join(paths::sanitize_name(name));
-    if current == Some(wanted.as_path()) {
-        return wanted;
-    }
-    paths::unique_path(wanted)
+// ---------------------------------------------------------------------------------------------
+// Prefix folders
+//
+// A game's prefix lives in `~/.openlauncher/prefixes/<game id>`: a name that never changes, so
+// renaming a game moves nothing on disk. For people there is `prefixes/by-name/<Game Name>`, a
+// symbolic link to each prefix, kept current by `refresh_prefix_links`.
+
+/// The folder inside the prefixes folder that holds the name links.
+#[cfg(unix)]
+const PREFIX_LINKS: &str = "by-name";
+
+/// Whether `path` sits directly inside `dir` (a prefix the launcher made, not one elsewhere).
+fn is_child_of(path: &Path, dir: &Path) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    parent == dir || matches!((parent.canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Rename a game's prefix (compatdata) folder to match its name. Skipped while it runs.
-pub fn rename_prefix(state: &AppState, id: &str) -> Result<(), String> {
-    if state.running.lock().unwrap().contains_key(id) {
-        return Err("Game is running".into());
+/// Move a launcher-owned prefix to its ID-named folder and repoint the paths stored with the
+/// game. Returns whether anything changed. Prefixes outside the prefixes folder are left alone.
+fn adopt_prefix_dir(game: &mut Game, prefixes: &Path) -> Result<bool, String> {
+    let target = prefixes.join(&game.id);
+    if game.prefix == target || !is_child_of(&game.prefix, prefixes) || game.prefix.is_symlink() {
+        return Ok(false);
     }
-    let game = find_game(state, id)?;
-    // Only touch prefixes the launcher owns.
-    if game.prefix.exists() && !paths::is_inside(&game.prefix, &paths::prefixes()) {
-        return Ok(());
+    let old = game.prefix.clone();
+    if old.is_dir() {
+        // An empty folder in the way (a prefix made but never used) may go; anything else stays.
+        if target.exists() && std::fs::remove_dir(&target).is_err() {
+            return Err(format!("{} already exists", target.display()));
+        }
+        std::fs::rename(&old, &target).map_err(|e| format!("Moving {} to {}: {e}", old.display(), target.display()))?;
     }
-    let target = prefix_path_for(&game.name, Some(&game.prefix));
-    if target == game.prefix {
-        return Ok(());
+    // A game installed by a setup program lives inside its prefix: its paths move with it.
+    for path in [&mut game.executable, &mut game.install_dir] {
+        if let Ok(rest) = path.strip_prefix(&old) {
+            *path = target.join(rest);
+        }
     }
-    if game.prefix.exists() {
-        std::fs::rename(&game.prefix, &target)
-            .map_err(|e| format!("Renaming prefix: {e}"))?;
+    game.prefix = target;
+    Ok(true)
+}
+
+/// The links `by-name` should hold: link name to target. Two games with one name get
+/// "Name" and "Name (2)", the older game first.
+#[cfg(unix)]
+fn wanted_prefix_links(games: &[Game], prefixes: &Path) -> std::collections::BTreeMap<String, PathBuf> {
+    let mut ordered: Vec<&Game> = games.iter().filter(|g| g.prefix.is_dir()).collect();
+    ordered.sort_by(|a, b| (a.added, &a.id).cmp(&(b.added, &b.id)));
+    let mut links = std::collections::BTreeMap::new();
+    for game in ordered {
+        let base = paths::sanitize_name(&game.name);
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|i| format!("{base} ({i})")))
+            .find(|n| !links.contains_key(n))
+            .expect("unbounded range");
+        // Relative for our own prefixes, so the links survive the data folder being moved.
+        let target = match game.prefix.file_name() {
+            Some(folder) if is_child_of(&game.prefix, prefixes) => Path::new("..").join(folder),
+            _ => game.prefix.clone(),
+        };
+        links.insert(name, target);
     }
-    if let Some(g) = state.library.lock().unwrap().iter_mut().find(|g| g.id == id) {
-        g.prefix = target;
+    links
+}
+
+/// Make `dir` hold exactly the wanted links. Only symbolic links are ever removed or replaced:
+/// a real file or folder someone put there is left alone.
+#[cfg(unix)]
+fn sync_prefix_links(dir: &Path, wanted: &std::collections::BTreeMap<String, PathBuf>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let path = entry.path();
+        if !path.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if wanted.get(&name) != std::fs::read_link(&path).ok().as_ref() {
+            std::fs::remove_file(&path)?;
+        }
     }
-    save(state);
+    for (name, target) in wanted {
+        let link = dir.join(name);
+        if std::fs::symlink_metadata(&link).is_err() {
+            std::os::unix::fs::symlink(target, &link)?;
+        }
+    }
     Ok(())
 }
 
-/// At startup: make sure every prefix folder is named after its game.
-pub fn migrate_prefix_names(state: &AppState) {
-    let ids: Vec<String> = state
-        .library
-        .lock()
-        .unwrap()
-        .iter()
-
-        .map(|g| g.id.clone())
-        .collect();
-    for id in ids {
-        if let Err(e) = rename_prefix(state, &id) {
-            eprintln!("Couldn't rename prefix for {id}: {e}");
+/// Bring `prefixes/by-name` up to date with the library. Linux only: Windows has no prefixes.
+pub fn refresh_prefix_links(state: &AppState) {
+    #[cfg(unix)]
+    {
+        let prefixes = paths::prefixes();
+        let wanted = wanted_prefix_links(&state.library.lock().unwrap(), &prefixes);
+        if let Err(e) = sync_prefix_links(&prefixes.join(PREFIX_LINKS), &wanted) {
+            paths::applog(&format!("prefix links: {e}"));
         }
     }
+    #[cfg(not(unix))]
+    let _ = state;
+}
+
+/// Move one game's prefix to its ID-named folder (see `adopt_prefix_dir`). Skipped while the
+/// game runs; the next start of the launcher catches up.
+pub fn adopt_prefix(state: &AppState, id: &str) -> Result<(), String> {
+    if state.running.lock().unwrap().contains_key(id) {
+        return Err("Game is running".into());
+    }
+    let changed = {
+        let mut games = state.library.lock().unwrap();
+        let game = games.iter_mut().find(|g| g.id == id).ok_or("Game not found")?;
+        adopt_prefix_dir(game, &paths::prefixes())?
+    };
+    if changed {
+        save(state);
+    }
+    Ok(())
+}
+
+/// At startup: prefixes that are still named after their game (how the launcher used to keep
+/// them) move to their ID-named folders, and the name links are rebuilt.
+pub fn settle_prefixes(state: &AppState) {
+    let ids: Vec<String> = state.library.lock().unwrap().iter().map(|g| g.id.clone()).collect();
+    for id in ids {
+        if let Err(e) = adopt_prefix(state, &id) {
+            paths::applog(&format!("prefix of game {id} not moved to its ID folder: {e}"));
+        }
+    }
+    refresh_prefix_links(state);
 }
 
 #[tauri::command]
@@ -295,6 +376,7 @@ pub fn remove_game(
     }
     state.library.lock().unwrap().retain(|g| g.id != id);
     save(&state);
+    refresh_prefix_links(&state);
     Ok(())
 }
 
@@ -1085,4 +1167,136 @@ fn newest_proton_log(since: std::time::SystemTime) -> Option<PathBuf> {
         })
         .max_by_key(|(m, _)| *m)
         .map(|(_, p)| p)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn game(id: &str, name: &str, prefix: PathBuf, added: u64) -> Game {
+        Game {
+            id: id.into(),
+            name: name.into(),
+            install_dir: PathBuf::from("/games").join(name),
+            executable: PathBuf::from("/games").join(name).join("game.exe"),
+            prefix,
+            proton: None,
+            runner: None,
+            launch_options: String::new(),
+            umu_id: String::new(),
+            play_time_secs: 0,
+            last_played: None,
+            added,
+            steam_app_id: None,
+            art: None,
+            debug_log: false,
+            save_paths: vec![],
+            sync_saves: false,
+            saves_synced_at: None,
+            save_suggestions: vec![],
+        }
+    }
+
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ol-prefixes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn name_named_prefixes_move_to_their_id() {
+        let prefixes = scratch();
+        // A prefix named after the game, with a game installed inside it by a setup program.
+        let old = prefixes.join("RuneScape ®");
+        let exe_dir = old.join("pfx/drive_c/Program Files/Jagex");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        std::fs::write(exe_dir.join("RuneScape.exe"), b"x").unwrap();
+        let mut g = game("id-1", "RuneScape ®", old.clone(), 1);
+        g.install_dir = exe_dir.clone();
+        g.executable = exe_dir.join("RuneScape.exe");
+
+        assert_eq!(adopt_prefix_dir(&mut g, &prefixes), Ok(true));
+        assert_eq!(g.prefix, prefixes.join("id-1"));
+        assert!(!old.exists());
+        // The stored paths followed the folder and still point at real files.
+        assert_eq!(g.install_dir, prefixes.join("id-1/pfx/drive_c/Program Files/Jagex"));
+        assert!(g.executable.is_file());
+        // Doing it again changes nothing.
+        assert_eq!(adopt_prefix_dir(&mut g, &prefixes), Ok(false));
+
+        // A game elsewhere keeps its paths; only the prefix moves.
+        std::fs::create_dir_all(prefixes.join("Hades")).unwrap();
+        let mut h = game("id-2", "Hades", prefixes.join("Hades"), 2);
+        assert_eq!(adopt_prefix_dir(&mut h, &prefixes), Ok(true));
+        assert_eq!(h.executable, PathBuf::from("/games/Hades/game.exe"));
+        assert!(prefixes.join("id-2").is_dir());
+
+        // A prefix outside the prefixes folder is not ours to move.
+        let elsewhere = scratch();
+        let mut e = game("id-3", "Elsewhere", elsewhere.join("pfx-of-mine"), 3);
+        std::fs::create_dir_all(&e.prefix).unwrap();
+        assert_eq!(adopt_prefix_dir(&mut e, &prefixes), Ok(false));
+        assert_eq!(e.prefix, elsewhere.join("pfx-of-mine"));
+
+        // An empty folder in the way goes; one with something in it stops the move.
+        std::fs::create_dir_all(prefixes.join("Celeste/pfx")).unwrap();
+        std::fs::create_dir_all(prefixes.join("id-4")).unwrap();
+        let mut c = game("id-4", "Celeste", prefixes.join("Celeste"), 4);
+        assert_eq!(adopt_prefix_dir(&mut c, &prefixes), Ok(true));
+        assert!(prefixes.join("id-4/pfx").is_dir());
+        std::fs::create_dir_all(prefixes.join("Braid/pfx")).unwrap();
+        std::fs::create_dir_all(prefixes.join("id-5/pfx")).unwrap();
+        let mut b = game("id-5", "Braid", prefixes.join("Braid"), 5);
+        assert!(adopt_prefix_dir(&mut b, &prefixes).is_err());
+        assert_eq!(b.prefix, prefixes.join("Braid"));
+        assert!(prefixes.join("Braid/pfx").is_dir());
+
+        let _ = std::fs::remove_dir_all(&prefixes);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn name_links_follow_the_library() {
+        let prefixes = scratch();
+        let links = prefixes.join(PREFIX_LINKS);
+        let elsewhere = scratch();
+        for id in ["id-1", "id-2", "id-3"] {
+            std::fs::create_dir_all(prefixes.join(id).join("pfx")).unwrap();
+        }
+        std::fs::create_dir_all(elsewhere.join("own")).unwrap();
+        let mut games = vec![
+            // Two games with one name: the older keeps the plain name.
+            game("id-2", "Doom", prefixes.join("id-2"), 20),
+            game("id-1", "Doom", prefixes.join("id-1"), 10),
+            game("id-3", "RuneScape ®: Dragonwilds / Demo", prefixes.join("id-3"), 30),
+            game("id-4", "Outside", elsewhere.join("own"), 40),
+            // No prefix on disk yet: no link.
+            game("id-5", "Never Run", prefixes.join("id-5"), 50),
+        ];
+        sync_prefix_links(&links, &wanted_prefix_links(&games, &prefixes)).unwrap();
+        let target = |name: &str| std::fs::read_link(links.join(name)).unwrap();
+        assert_eq!(target("Doom"), PathBuf::from("../id-1"));
+        assert_eq!(target("Doom (2)"), PathBuf::from("../id-2"));
+        assert_eq!(target("RuneScape ® Dragonwilds - Demo"), PathBuf::from("../id-3"));
+        assert_eq!(target("Outside"), elsewhere.join("own"));
+        assert!(!links.join("Never Run").exists());
+        // The links lead to the real prefixes.
+        assert!(links.join("Doom/pfx").is_dir());
+
+        // Rename one game, remove another; a real folder someone made there is not ours.
+        games[2].name = "Dragonwilds".into();
+        games.retain(|g| g.id != "id-1");
+        std::fs::create_dir_all(links.join("my notes")).unwrap();
+        sync_prefix_links(&links, &wanted_prefix_links(&games, &prefixes)).unwrap();
+        assert_eq!(target("Doom"), PathBuf::from("../id-2"));
+        assert!(std::fs::symlink_metadata(links.join("Doom (2)")).is_err());
+        assert!(std::fs::symlink_metadata(links.join("RuneScape ® Dragonwilds - Demo")).is_err());
+        assert_eq!(target("Dragonwilds"), PathBuf::from("../id-3"));
+        assert!(links.join("my notes").is_dir());
+        // Removing links never removes a prefix.
+        assert!(prefixes.join("id-1/pfx").is_dir());
+
+        let _ = std::fs::remove_dir_all(&prefixes);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
 }

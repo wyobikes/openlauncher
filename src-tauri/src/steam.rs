@@ -307,7 +307,7 @@ pub async fn steam_apply(app: AppHandle, id: String, app_id: u64, name: String) 
         game.clone()
     };
     library::save(&state);
-    let _ = library::rename_prefix(&state, &id);
+    library::refresh_prefix_links(&state);
     let game = library::find_game(&state, &id)?;
     emit_ui(&app, "library-changed", ());
     Ok(game)

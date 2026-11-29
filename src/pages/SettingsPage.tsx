@@ -269,6 +269,10 @@ export default function SettingsPage({
               <td><code>{info.prefixesDir}/&lt;game-id&gt;</code></td>
             </tr>
             <tr>
+              <td>Prefixes by game name (links)</td>
+              <td><code>{info.prefixesDir}/by-name/&lt;Game Name&gt;</code></td>
+            </tr>
+            <tr>
               <td>Proton builds</td>
               <td><code>{info.compatToolsDir}</code></td>
             </tr>

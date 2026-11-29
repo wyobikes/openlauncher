@@ -6,6 +6,7 @@
 //! ~/.openlauncher/
 //! ├── library/games/          game installs (default library path, configurable)
 //! ├── prefixes/<game-id>/     compatdata per game (Proton's STEAM_COMPAT_DATA_PATH)
+//! ├── prefixes/by-name/       a link per game, named after it, to its prefix (Linux)
 //! ├── compatibilitytools.d/   Proton builds downloaded by the app
 //! ├── downloads/              aria2 download directory (staging before extraction)
 //! ├── logs/                   per-game console logs and the aria2 log
