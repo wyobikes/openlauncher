@@ -64,7 +64,13 @@ pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
         paths::applog("overlay: gamescope is not installed, the game runs without the overlay");
         return None;
     };
-    let Ok(me) = std::env::current_exe() else { return None };
+    // Inside an AppImage the helper must start through AppRun, which sets up the AppImage's GTK
+    // and WebKit paths; gamescope runs its command with the host's environment, and the bare
+    // binary would then fail to find WebKit's helper processes (and take the game down with it).
+    let me = match std::env::var("APPDIR") {
+        Ok(appdir) if Path::new(&appdir).join("AppRun").is_file() => PathBuf::from(appdir).join("AppRun"),
+        _ => std::env::current_exe().ok()?,
+    };
     let (width, height) = screen_size(app);
     let socket = socket_path();
     let _ = std::fs::remove_file(&socket);
@@ -832,7 +838,11 @@ pub mod helper {
     /// Runs this process as the overlay helper: starts the game, shows the overlay window inside
     /// gamescope, and relays between its webview and the launcher. Returns when the game exits.
     pub fn main(args: Args, context: tauri::Context<tauri::Wry>) {
-        let mut game = match std::process::Command::new(&args.command[0]).args(&args.command[1..]).spawn() {
+        // The game gets the system's environment, not the AppImage's (see paths::host_env).
+        let mut command = std::process::Command::new(&args.command[0]);
+        command.args(&args.command[1..]);
+        paths::host_env_std(&mut command);
+        let mut game = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
                 paths::applog(&format!("overlay helper: can't start the game {:?}: {e}", args.command));
@@ -845,6 +855,9 @@ pub mod helper {
         unsafe {
             std::env::set_var("GDK_BACKEND", "x11");
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            // Full software repaints: inside a nested X server, WebKit's accelerated compositing
+            // can leave only the regions that changed on screen.
+            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
 
         // The launcher may take a moment to listen; the game is already running meanwhile.
