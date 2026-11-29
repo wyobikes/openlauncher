@@ -120,6 +120,12 @@ export default function SettingsPage({
           <input type="checkbox" checked={s.overlay.showStats} onChange={(e) => setOverlay({ showStats: e.target.checked })} />
           Show statistics as soon as a game starts (the menu can turn them on and off at any time)
         </label>
+        <label className="check">
+          <input type="checkbox" checked={s.overlay.pauseGame} onChange={(e) => setOverlay({ pauseGame: e.target.checked })} />
+          Pause the game while the menu is open. Windows gives controller input to every program that asks for it, so
+          without this your button presses in the menu also reach the game. The game is frozen in place and continues
+          the moment the menu closes; turn this off for online games that drop the connection when paused.
+        </label>
         <div className="field-row">
           <label className="field">
             <span>Position</span>
@@ -145,7 +151,9 @@ export default function SettingsPage({
               Frame times come from Intel's PresentMon, which Windows only lets administrators and members of the
               "Performance Log Users" group read. If the FPS shows a dash, add yourself to that group here (Windows will
               ask for permission once), then sign out and back in. GPU figures come from the graphics driver or Windows'
-              own counters. CPU temperature needs LibreHardwareMonitor running; without it the field shows a dash.
+              own counters, and only NVIDIA's driver reports a temperature. For CPU temperature, and GPU temperature on AMD and
+              Intel, run LibreHardwareMonitor; Windows has no other way to read them. The menu's statistics page lists
+              where each figure comes from on this machine.
             </div>
             <div className="actions">
               <button

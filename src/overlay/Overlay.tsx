@@ -17,6 +17,7 @@ interface OverlaySettings {
   showStats: boolean;
   position: Corner;
   level: Level;
+  pauseGame: boolean;
 }
 
 interface OverlayState {
@@ -39,6 +40,7 @@ interface Stats {
   ramUsed: number | null;
   ramTotal: number | null;
   fpsNote: string | null;
+  notes: string[];
 }
 
 type Input = "up" | "down" | "left" | "right" | "accept" | "back";
@@ -265,6 +267,7 @@ export default function Overlay() {
             <div className="menu-head">
               <span className="brand">Open Launcher</span>
               <span className="game">{state.gameName}</span>
+              {settings.pauseGame && <span className="paused">Paused</span>}
             </div>
             <div className="menu-body">
               {title && <div className="menu-title">{title}</div>}
@@ -281,6 +284,13 @@ export default function Overlay() {
                 </button>
               ))}
               {screen === "stats" && stats?.fpsNote && <div className="note">{stats.fpsNote}</div>}
+              {screen === "stats" && stats && stats.notes.length > 0 && (
+                <div className="sources">
+                  {stats.notes.map((n) => (
+                    <div key={n}>{n}</div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="menu-foot">
               <span><b>A</b> Select</span>

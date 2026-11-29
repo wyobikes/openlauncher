@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,8 @@ struct Live {
     /// Whether the statistics are wanted on screen (the setting, mirrored for the tracker).
     hud_wanted: AtomicBool,
     shown: AtomicBool,
+    /// The process frozen for the menu, 0 when none is.
+    suspended: AtomicU32,
 }
 
 static LIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
@@ -73,6 +75,7 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
         menu_open: AtomicBool::new(false),
         hud_wanted: AtomicBool::new(crate::overlay::stats_visible(&app)),
         shown: AtomicBool::new(false),
+        suspended: AtomicU32::new(0),
     });
     *LIVE.lock().unwrap() = Some(live.clone());
 
@@ -119,6 +122,7 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
 pub fn stop(app: &AppHandle) {
     if let Some(live) = LIVE.lock().unwrap().take() {
         live.stop.store(true, Ordering::SeqCst);
+        resume_game(&live);
     }
     if let Some(window) = app.get_webview_window("overlay") {
         let _ = window.destroy();
@@ -148,7 +152,11 @@ pub fn set_menu_open(app: &AppHandle, open: bool) {
             let _ = window.set_focus();
         }
         force_foreground(overlay);
+        if game != 0 && crate::overlay::pause_wanted(app) {
+            suspend_game(&live, game);
+        }
     } else {
+        resume_game(&live);
         set_passthrough(overlay, true);
         if game != 0 {
             force_foreground(game);
@@ -156,9 +164,61 @@ pub fn set_menu_open(app: &AppHandle, open: bool) {
     }
 }
 
+/// Freeze the process that owns the game window, so our button presses in the menu are not
+/// also its button presses. Windows gives controller input to every program that asks for it;
+/// taking focus away is not enough. `NtSuspendProcess` is what debuggers and Process Explorer
+/// use; it needs nothing more than being the same user.
+fn suspend_game(live: &Live, game_hwnd: isize) {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+    if live.suspended.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h(game_hwnd), Some(&mut pid)) };
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    let Some(f) = ntdll("NtSuspendProcess") else { return };
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) {
+            if f(process.0) == 0 {
+                live.suspended.store(pid, Ordering::SeqCst);
+            }
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+fn resume_game(live: &Live) {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+    let pid = live.suspended.swap(0, Ordering::SeqCst);
+    if pid == 0 {
+        return;
+    }
+    let Some(f) = ntdll("NtResumeProcess") else { return };
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) {
+            let _ = f(process.0);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+type NtProcessFn = unsafe extern "system" fn(*mut c_void) -> i32;
+
+fn ntdll(name: &str) -> Option<NtProcessFn> {
+    let cname = std::ffi::CString::new(name).ok()?;
+    unsafe {
+        let lib = LoadLibraryW(w!("ntdll.dll")).ok()?;
+        let f = GetProcAddress(lib, PCSTR(cname.as_ptr() as *const u8))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, NtProcessFn>(f))
+    }
+}
+
 /// Minimize the game and bring the launcher forward.
 pub fn return_to_desktop(app: &AppHandle) {
     let Some(live) = live() else { return };
+    resume_game(&live);
     let game = live.game_hwnd.load(Ordering::SeqCst);
     if game != 0 {
         unsafe {
@@ -690,13 +750,19 @@ struct Nvml {
 impl Nvml {
     fn load() -> Option<Self> {
         unsafe {
-            let lib = LoadLibraryW(w!("nvml.dll")).ok()?;
+            // In System32 with every NVIDIA driver since 2018; older ones put it under NVSMI.
+            let lib = LoadLibraryW(w!("nvml.dll"))
+                .or_else(|_| LoadLibraryW(w!("C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll")))
+                .ok()?;
             macro_rules! sym {
                 ($name:expr, $t:ty) => {
                     std::mem::transmute::<unsafe extern "system" fn() -> isize, $t>(GetProcAddress(lib, s!($name))?)
                 };
             }
-            let init = sym!("nvmlInit_v2", unsafe extern "C" fn() -> i32);
+            let init = match GetProcAddress(lib, s!("nvmlInit_v2")) {
+                Some(f) => std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn() -> i32>(f),
+                None => sym!("nvmlInit", unsafe extern "C" fn() -> i32),
+            };
             let by_index = sym!("nvmlDeviceGetHandleByIndex_v2", unsafe extern "C" fn(u32, *mut *mut c_void) -> i32);
             let temperature = sym!("nvmlDeviceGetTemperature", unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32);
             let utilization = sym!("nvmlDeviceGetUtilizationRates", unsafe extern "C" fn(*mut c_void, *mut [u32; 2]) -> i32);
@@ -814,12 +880,25 @@ fn stats(app: AppHandle, live: Arc<Live>) {
     let mut presentmon = start_presentmon(frames.clone(), live.clone());
     let mut last = Stats::default();
 
+    let notes: Vec<String> = vec![
+        match (&nvml, &pdh) {
+            (Some(_), _) => "GPU load, memory and temperature: NVIDIA driver (NVML).".to_string(),
+            (None, Some(_)) => "GPU load and memory: Windows performance counters. No NVIDIA driver library found, so no GPU temperature from the driver.".to_string(),
+            (None, None) => "GPU: no source found (neither the NVIDIA driver library nor Windows' GPU counters).".to_string(),
+        },
+        match &monitor {
+            Some(_) => "CPU temperature (and GPU temperature on AMD and Intel): LibreHardwareMonitor.".to_string(),
+            None => "CPU temperature: none. Windows cannot read it without a driver; run LibreHardwareMonitor (free) and it is picked up, along with AMD and Intel GPU temperatures.".to_string(),
+        },
+        if system.is_some() { "CPU load and RAM: Windows.".to_string() } else { "CPU load and RAM: could not be read.".to_string() },
+    ];
+
     while !live.stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(1000));
         if live.stop.load(Ordering::SeqCst) {
             break;
         }
-        let mut stats = Stats { vram_total: total_vram, ..Default::default() };
+        let mut stats = Stats { vram_total: total_vram, notes: notes.clone(), ..Default::default() };
         if let Some(system) = system.as_mut() {
             system.refresh_cpu_usage();
             system.refresh_memory();

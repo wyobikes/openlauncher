@@ -118,6 +118,23 @@ body,
   white-space: nowrap;
   text-align: right;
 }
+.menu-head .paused {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  color: #5fd68e;
+}
+.sources {
+  margin: 6px 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .menu-body {
   padding: 10px;
   display: flex;

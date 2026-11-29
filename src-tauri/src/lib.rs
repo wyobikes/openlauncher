@@ -207,6 +207,7 @@ pub fn run() {
             }
             sync::stop(&app.state::<AppState>());
             chromium::shutdown();
+            overlay::shutdown(app);
         }
     });
 }

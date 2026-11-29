@@ -131,6 +131,8 @@ export interface OverlaySettings {
   showStats: boolean;
   position: OverlayCorner;
   level: OverlayLevel;
+  /** Freeze the game while the menu is open, so menu button presses do not reach it. */
+  pauseGame: boolean;
 }
 
 export type Provider = "realdebrid" | "torbox";

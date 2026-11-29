@@ -52,6 +52,9 @@ pub struct OverlaySettings {
     pub show_stats: bool,
     pub position: Corner,
     pub level: Level,
+    /// Freeze the game while the menu is open. Windows hands controller input to every program
+    /// that asks, so without this the menu's button presses reach the game too.
+    pub pause_game: bool,
 }
 
 impl Default for OverlaySettings {
@@ -61,6 +64,7 @@ impl Default for OverlaySettings {
             show_stats: false,
             position: Corner::TopLeft,
             level: Level::Standard,
+            pause_game: true,
         }
     }
 }
@@ -85,6 +89,8 @@ pub struct Stats {
     pub ram_total: Option<u64>,
     /// Why there is no FPS figure, when there is none (shown in the menu, not the HUD).
     pub fps_note: Option<String>,
+    /// Where each figure comes from, or why it cannot be read on this machine (shown in the menu).
+    pub notes: Vec<String>,
 }
 
 /// What the overlay webview needs to draw itself; sent on request and whenever it changes.
@@ -172,6 +178,14 @@ pub fn game_exited(app: &AppHandle, game_id: &str) {
     SESSION.lock().unwrap().take();
 }
 
+/// The launcher is closing: let a frozen game go and take the overlay down.
+pub fn shutdown(app: &AppHandle) {
+    #[cfg(windows)]
+    crate::overlay_win::stop(app);
+    let _ = app;
+    SESSION.lock().unwrap().take();
+}
+
 /// The Guide button was pressed: open the menu, or close it if it is open.
 pub fn toggle_menu(app: &AppHandle) {
     let open = {
@@ -189,6 +203,11 @@ pub fn toggle_menu(app: &AppHandle) {
 /// Whether the statistics should be on screen right now.
 pub fn stats_visible(app: &AppHandle) -> bool {
     settings(app).show_stats
+}
+
+/// Whether the game should be frozen while the menu is open.
+pub fn pause_wanted(app: &AppHandle) -> bool {
+    settings(app).pause_game
 }
 
 #[tauri::command]
