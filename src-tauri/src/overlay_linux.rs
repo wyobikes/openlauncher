@@ -520,6 +520,8 @@ enum Gpu {
     /// amdgpu's sysfs: busy percent, VRAM, and its hwmon temperature.
     Amd { device: PathBuf, temp: Option<PathBuf> },
     Nvidia(Nvml),
+    /// Any other GPU (Intel above all): the kernel's per-program accounting.
+    Drm(DrmUsage),
     None,
 }
 
@@ -527,33 +529,18 @@ impl Gpu {
     fn find() -> Self {
         let Ok(cards) = std::fs::read_dir("/sys/class/drm") else { return Gpu::None };
         let mut best = Gpu::None;
+        let mut cards_seen = false;
         for entry in cards.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !name.starts_with("card") || name.contains('-') {
                 continue;
             }
             let device = entry.path().join("device");
+            cards_seen = true;
             let vendor = std::fs::read_to_string(device.join("vendor")).unwrap_or_default().trim().to_lowercase();
             match vendor.as_str() {
                 "0x1002" if device.join("gpu_busy_percent").exists() => {
-                    let temp = std::fs::read_dir(device.join("hwmon")).ok().and_then(|h| {
-                        let mut edge = None;
-                        let mut any = None;
-                        for hw in h.flatten() {
-                            for i in 1..4 {
-                                let input = hw.path().join(format!("temp{i}_input"));
-                                if !input.exists() {
-                                    continue;
-                                }
-                                let label = std::fs::read_to_string(hw.path().join(format!("temp{i}_label"))).unwrap_or_default();
-                                if label.trim() == "edge" {
-                                    edge = Some(input.clone());
-                                }
-                                any.get_or_insert(input);
-                            }
-                        }
-                        edge.or(any)
-                    });
+                    let temp = card_temp(&device);
                     return Gpu::Amd { device, temp };
                 }
                 "0x10de" => {
@@ -564,6 +551,9 @@ impl Gpu {
                 _ => {}
             }
         }
+        if matches!(best, Gpu::None) && cards_seen {
+            best = Gpu::Drm(DrmUsage::default());
+        }
         best
     }
 
@@ -571,24 +561,224 @@ impl Gpu {
         match self {
             Gpu::Amd { .. } => "GPU load, memory and temperature: the amdgpu driver (sysfs).",
             Gpu::Nvidia(_) => "GPU load, memory and temperature: the NVIDIA driver (NVML).",
-            Gpu::None => "GPU: no readable source (Intel and other GPUs expose no load figure to programs).",
+            Gpu::Drm(_) => "GPU load and memory: the kernel's per-program GPU accounting, added up over your running programs. Integrated GPUs have no temperature sensor of their own.",
+            Gpu::None => "GPU: no graphics card found under /sys/class/drm.",
         }
     }
 
     /// (load %, temperature °C, (VRAM used, total)).
-    fn read(&self) -> (Option<f32>, Option<f32>, Option<(u64, u64)>) {
+    fn read(&mut self) -> (Option<f32>, Option<f32>, Option<(u64, Option<u64>)>) {
         match self {
             Gpu::Amd { device, temp } => {
                 let load = read_number(&device.join("gpu_busy_percent")).map(|v| v as f32);
                 let used = read_number(&device.join("mem_info_vram_used")).map(|v| v as u64);
                 let total = read_number(&device.join("mem_info_vram_total")).map(|v| v as u64);
                 let t = temp.as_ref().and_then(|p| read_number(p)).map(|v| (v / 1000.0) as f32);
-                (load, t, used.zip(total))
+                (load, t, used.map(|u| (u, total)))
             }
-            Gpu::Nvidia(nvml) => nvml.read(),
+            Gpu::Nvidia(nvml) => {
+                let (load, temp, memory) = nvml.read();
+                (load, temp, memory.map(|(used, total)| (used, Some(total))))
+            }
+            Gpu::Drm(usage) => {
+                let (load, temp, memory) = usage.sample();
+                (load, temp, memory.map(|used| (used, None)))
+            }
             Gpu::None => (None, None, None),
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// GPU load from the kernel's per-program accounting (DRM fdinfo)
+//
+// Intel's drivers publish no whole-GPU load figure a normal user may read. What every modern DRM
+// driver does publish is how long each *client* (an open GPU device file) kept each engine busy,
+// in /proc/<pid>/fdinfo/<fd>. Adding that up over the user's programs gives the GPU's load, the
+// way `gputop` and `nvtop` do it. Two forms exist: busy nanoseconds (`drm-engine-<name>`, used
+// by i915, amdgpu and most others) measured against wall time, and busy cycles with a running
+// total (`drm-cycles-<name>` and `drm-total-cycles-<name>`, used by xe).
+
+/// One GPU client as its fdinfo describes it.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct DrmClient {
+    /// PCI address of the GPU, e.g. `0000:00:02.0`.
+    pdev: String,
+    id: u64,
+    /// Engine name to busy nanoseconds.
+    busy_ns: HashMap<String, u64>,
+    /// Engine name to (busy cycles, total cycles).
+    cycles: HashMap<String, (u64, u64)>,
+    /// Engines that come in several instances report how many.
+    capacity: HashMap<String, u64>,
+    /// Bytes of memory resident on behalf of this client, all regions together.
+    memory: u64,
+}
+
+/// Parse one fdinfo file. None when it does not describe a DRM client.
+fn parse_fdinfo(text: &str) -> Option<DrmClient> {
+    let mut client = DrmClient::default();
+    let mut has_id = false;
+    let mut resident = None::<u64>;
+    let mut legacy_memory = None::<u64>;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some(key) = key.trim().strip_prefix("drm-") else { continue };
+        let mut parts = value.split_whitespace();
+        let first = parts.next().unwrap_or("");
+        let number = first.parse::<u64>().ok();
+        let bytes = || {
+            let scale = match parts.clone().next() {
+                Some("KiB") => 1 << 10,
+                Some("MiB") => 1 << 20,
+                Some("GiB") => 1 << 30,
+                _ => 1,
+            };
+            number.map(|n| n.saturating_mul(scale))
+        };
+        if key == "client-id" {
+            client.id = number?;
+            has_id = true;
+        } else if key == "pdev" {
+            client.pdev = first.to_string();
+        } else if let Some(engine) = key.strip_prefix("engine-capacity-") {
+            client.capacity.insert(engine.to_string(), number.unwrap_or(1).max(1));
+        } else if let Some(engine) = key.strip_prefix("engine-") {
+            client.busy_ns.insert(engine.to_string(), number.unwrap_or(0));
+        } else if let Some(engine) = key.strip_prefix("total-cycles-") {
+            client.cycles.entry(engine.to_string()).or_default().1 = number.unwrap_or(0);
+        } else if let Some(engine) = key.strip_prefix("cycles-") {
+            client.cycles.entry(engine.to_string()).or_default().0 = number.unwrap_or(0);
+        } else if key.starts_with("resident-") {
+            resident = Some(resident.unwrap_or(0) + bytes().unwrap_or(0));
+        } else if key.starts_with("memory-") {
+            legacy_memory = Some(legacy_memory.unwrap_or(0) + bytes().unwrap_or(0));
+        }
+    }
+    client.memory = resident.or(legacy_memory).unwrap_or(0);
+    has_id.then_some(client)
+}
+
+/// How busy one client kept each engine between two samples, as a fraction of the engine.
+fn drm_busy(before: &DrmClient, after: &DrmClient, wall_ns: u64) -> HashMap<String, f64> {
+    let mut busy = HashMap::new();
+    for (engine, (cycles, total)) in &after.cycles {
+        let Some((cycles0, total0)) = before.cycles.get(engine) else { continue };
+        let span = total.saturating_sub(*total0);
+        if span > 0 {
+            busy.insert(engine.clone(), cycles.saturating_sub(*cycles0) as f64 / span as f64);
+        }
+    }
+    if wall_ns > 0 {
+        for (engine, ns) in &after.busy_ns {
+            let Some(ns0) = before.busy_ns.get(engine) else { continue };
+            busy.insert(engine.clone(), ns.saturating_sub(*ns0) as f64 / wall_ns as f64);
+        }
+    }
+    for (engine, share) in busy.iter_mut() {
+        *share /= after.capacity.get(engine).copied().unwrap_or(1) as f64;
+    }
+    busy
+}
+
+/// Samples every DRM client the user's programs hold.
+#[derive(Default)]
+struct DrmUsage {
+    /// (pid, fd) pairs that were GPU device files at the last scan.
+    fds: Vec<(u32, u32)>,
+    scanned: Option<Instant>,
+    last: HashMap<(String, u64), (DrmClient, Instant)>,
+    /// GPU (by PCI address) to its temperature sensor, looked up once.
+    temps: HashMap<String, Option<PathBuf>>,
+}
+
+impl DrmUsage {
+    /// How often /proc is searched for new GPU clients; known ones are read every sample.
+    const RESCAN: Duration = Duration::from_secs(3);
+
+    /// Every open GPU device file among the processes we may look into (our own user's).
+    fn scan() -> Vec<(u32, u32)> {
+        let mut found = Vec::new();
+        let Ok(procs) = std::fs::read_dir("/proc") else { return found };
+        for entry in procs.flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else { continue };
+            for fd in fds.flatten() {
+                let Some(number) = fd.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+                if std::fs::read_link(fd.path()).is_ok_and(|target| target.starts_with("/dev/dri")) {
+                    found.push((pid, number));
+                }
+            }
+        }
+        found
+    }
+
+    /// (load %, temperature °C, memory in use) of the busiest GPU. Load is None until a client
+    /// has been seen twice.
+    fn sample(&mut self) -> (Option<f32>, Option<f32>, Option<u64>) {
+        if self.scanned.is_none_or(|at| at.elapsed() >= Self::RESCAN) {
+            self.fds = Self::scan();
+            self.scanned = Some(Instant::now());
+        }
+        let mut now: HashMap<(String, u64), (DrmClient, Instant)> = HashMap::new();
+        self.fds.retain(|(pid, fd)| {
+            let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")) else { return false };
+            let Some(client) = parse_fdinfo(&text) else { return false };
+            // A program often holds several descriptors for one client: count it once.
+            now.entry((client.pdev.clone(), client.id)).or_insert((client, Instant::now()));
+            true
+        });
+        // Per GPU: each engine's load, and the memory its clients hold.
+        let mut engines: HashMap<&str, HashMap<String, f64>> = HashMap::new();
+        let mut memory: HashMap<&str, u64> = HashMap::new();
+        let mut measured = false;
+        for (key, (client, at)) in &now {
+            *memory.entry(client.pdev.as_str()).or_default() += client.memory;
+            let Some((before, at0)) = self.last.get(key) else { continue };
+            measured = true;
+            let wall_ns = at.duration_since(*at0).as_nanos() as u64;
+            let gpu = engines.entry(client.pdev.as_str()).or_default();
+            for (engine, share) in drm_busy(before, client, wall_ns) {
+                *gpu.entry(engine).or_default() += share;
+            }
+        }
+        // A GPU's load is its busiest engine's (for a game, the render engine).
+        let load = |pdev: &str| engines.get(pdev).and_then(|e| e.values().copied().reduce(f64::max)).unwrap_or(0.0);
+        let busiest = memory.keys().copied().max_by(|a, b| {
+            load(a).total_cmp(&load(b)).then(memory[a].cmp(&memory[b]))
+        });
+        let result = match busiest {
+            Some(pdev) => {
+                let sensor = self.temps.entry(pdev.to_string()).or_insert_with(|| card_temp(&Path::new("/sys/bus/pci/devices").join(pdev)));
+                let temp = sensor.as_ref().and_then(|p| read_number(p)).map(|v| (v / 1000.0) as f32);
+                (measured.then(|| (load(pdev) * 100.0).clamp(0.0, 100.0) as f32), temp, Some(memory[pdev]))
+            }
+            None => (None, None, None),
+        };
+        self.last = now;
+        result
+    }
+}
+
+/// A graphics card's own temperature sensor, if its driver has one: "edge" on AMD, "pkg" on
+/// Intel's discrete cards, else the first there is. Integrated GPUs have none.
+fn card_temp(device: &Path) -> Option<PathBuf> {
+    let mut preferred = None;
+    let mut any = None;
+    for hw in std::fs::read_dir(device.join("hwmon")).ok()?.flatten() {
+        for i in 1..6 {
+            let input = hw.path().join(format!("temp{i}_input"));
+            if !input.exists() {
+                continue;
+            }
+            let label = std::fs::read_to_string(hw.path().join(format!("temp{i}_label"))).unwrap_or_default();
+            if ["edge", "pkg"].contains(&label.trim()) {
+                preferred.get_or_insert(input.clone());
+            }
+            any.get_or_insert(input);
+        }
+    }
+    preferred.or(any)
 }
 
 /// NVIDIA's management library, loaded from the driver when present.
@@ -652,7 +842,7 @@ fn stats(_app: AppHandle, live: Arc<Live>) {
         let (frames, live) = (frames.clone(), live.clone());
         let _ = std::thread::Builder::new().name("overlay-frames".into()).spawn(move || frame_queue(frames, live));
     }
-    let gpu = Gpu::find();
+    let mut gpu = Gpu::find();
     let cpu_temp = find_cpu_temp();
     let notes = vec![
         "FPS: gamescope's frame timings.".to_string(),
@@ -686,9 +876,9 @@ fn stats(_app: AppHandle, live: Arc<Live>) {
         let (load, temp, vram) = gpu.read();
         stats.gpu = load;
         stats.gpu_temp = temp;
-        if let Some((u, t)) = vram {
-            stats.vram_used = Some(u);
-            stats.vram_total = Some(t);
+        if let Some((used, total)) = vram {
+            stats.vram_used = Some(used);
+            stats.vram_total = total;
         }
         {
             let mut f = frames.lock().unwrap();
@@ -981,6 +1171,77 @@ pub mod helper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const XE: &str = "pos:\t0\nflags:\t02100002\ndrm-driver:\txe\ndrm-client-id:\t843\ndrm-pdev:\t0000:00:02.0\n\
+drm-total-system:\t0\ndrm-resident-system:\t512 KiB\ndrm-total-gtt:\t40056 KiB\ndrm-resident-gtt:\t2 MiB\n\
+drm-cycles-rcs:\t1000\ndrm-total-cycles-rcs:\t50000\ndrm-cycles-vcs:\t0\ndrm-total-cycles-vcs:\t50000\n\
+drm-engine-capacity-vcs:\t2\n";
+    const I915: &str = "drm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t7\n\
+drm-engine-render:\t9288864723 ns\ndrm-engine-copy:\t2035071108 ns\ndrm-engine-video:\t0 ns\n\
+drm-engine-capacity-video:\t2\ndrm-engine-video-enhance:\t0 ns\n";
+
+    #[test]
+    fn reads_drm_fdinfo() {
+        let xe = parse_fdinfo(XE).unwrap();
+        assert_eq!((xe.pdev.as_str(), xe.id), ("0000:00:02.0", 843));
+        assert_eq!(xe.cycles["rcs"], (1000, 50000));
+        assert_eq!(xe.capacity["vcs"], 2);
+        assert_eq!(xe.memory, 512 * 1024 + 2 * 1024 * 1024);
+        assert!(xe.busy_ns.is_empty());
+
+        let i915 = parse_fdinfo(I915).unwrap();
+        assert_eq!(i915.busy_ns["render"], 9288864723);
+        assert_eq!(i915.busy_ns["video-enhance"], 0);
+        assert_eq!(i915.capacity["video"], 2);
+        assert!(!i915.busy_ns.contains_key("capacity-video"));
+
+        // An ordinary file's fdinfo is not a GPU client.
+        assert_eq!(parse_fdinfo("pos:\t0\nflags:\t0100000\nmnt_id:\t30\nino:\t5\n"), None);
+    }
+
+    #[test]
+    fn drm_busy_is_a_share_of_the_engine() {
+        // xe: busy cycles against the engine's own running total.
+        let before = parse_fdinfo(XE).unwrap();
+        let mut after = before.clone();
+        after.cycles.insert("rcs".into(), (1000 + 7500, 50000 + 10000));
+        after.cycles.insert("vcs".into(), (4000, 50000 + 10000));
+        let busy = drm_busy(&before, &after, 1_000_000_000);
+        assert!((busy["rcs"] - 0.75).abs() < 1e-9);
+        // Two video engines: 40% of one is 20% of the pair.
+        assert!((busy["vcs"] - 0.2).abs() < 1e-9);
+
+        // i915: busy nanoseconds against wall time.
+        let before = parse_fdinfo(I915).unwrap();
+        let mut after = before.clone();
+        *after.busy_ns.get_mut("render").unwrap() += 500_000_000;
+        let busy = drm_busy(&before, &after, 1_000_000_000);
+        assert!((busy["render"] - 0.5).abs() < 1e-9);
+        assert_eq!(busy["copy"], 0.0);
+
+        // A counter that restarted must not read as a huge load.
+        let mut reset = before.clone();
+        reset.busy_ns.insert("render".into(), 5);
+        assert_eq!(drm_busy(&before, &reset, 1_000_000_000)["render"], 0.0);
+    }
+
+    /// Reads this machine's real GPU for a few seconds: `cargo test live_drm -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_drm_usage() {
+        let started = Instant::now();
+        let fds = DrmUsage::scan();
+        println!("scan: {} GPU descriptors in {:?}", fds.len(), started.elapsed());
+        // Through the same door the overlay uses, so this also shows which source the machine gets.
+        let mut gpu = Gpu::find();
+        println!("{}", gpu.describe());
+        for _ in 0..8 {
+            let started = Instant::now();
+            let (load, temp, memory) = gpu.read();
+            println!("load {load:?} %  temp {temp:?}  memory {:?} MiB  ({:?})", memory.map(|(used, _)| used >> 20), started.elapsed());
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
 
     #[test]
     fn apprun_only_for_our_own_appimage() {

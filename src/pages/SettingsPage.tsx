@@ -132,7 +132,7 @@ export default function SettingsPage({
         {!win && (
           <div className="small muted">
             Needs gamescope{info.gamescopeAvailable ? ", which is installed" : ", which is not installed: sudo pacman -S gamescope (Arch) or sudo apt install gamescope (Debian, Ubuntu)"}.
-            FPS comes from gamescope's own frame timings, GPU figures from the amdgpu or NVIDIA driver, temperatures from
+            FPS comes from gamescope's own frame timings, GPU figures from the amdgpu or NVIDIA driver (on Intel, from the kernel's GPU accounting), temperatures from
             the kernel's sensors. Without gamescope, games run as before and the overlay stays off.
           </div>
         )}
