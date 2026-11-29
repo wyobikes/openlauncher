@@ -152,6 +152,7 @@ pub fn game_started(app: &AppHandle, game_id: &str, game_name: &str, pid: u32) {
             menu_open: false,
         });
     }
+    crate::paths::applog(&format!("overlay: starting for {game_name} (pid {pid})"));
     #[cfg(windows)]
     crate::overlay_win::start(app.clone(), game_id.to_string(), pid);
     #[cfg(not(windows))]
@@ -172,6 +173,7 @@ pub fn game_exited(app: &AppHandle, game_id: &str) {
     if !ours {
         return;
     }
+    crate::paths::applog("overlay: game exited, taking the overlay down");
     #[cfg(windows)]
     crate::overlay_win::stop(app);
     let _ = app;

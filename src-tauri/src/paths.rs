@@ -87,6 +87,23 @@ pub fn logs() -> PathBuf {
     base().join("logs")
 }
 
+/// Append one line to `logs/launcher.log`: the place for anything that would otherwise go to a
+/// console nobody sees (Windows has none). Never fails loudly.
+pub fn applog(message: &str) {
+    let path = logs().join("launcher.log");
+    let _ = std::fs::create_dir_all(logs());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let line = format!("{stamp} {message}\n");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+    eprintln!("{message}");
+}
+
 pub fn browser_data() -> PathBuf {
     base().join("browser")
 }

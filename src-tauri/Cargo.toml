@@ -44,7 +44,9 @@ futures-util = "0.3.34"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Unwind, not abort: a panic on a helper thread (the overlay, say) must end that thread, not the
+# whole launcher. Panics are written to logs/launcher.log by the hook in lib.rs.
+panic = "unwind"
 strip = true
 
 # HTTPS: rustls on Linux, Windows' own TLS (SChannel) on Windows.

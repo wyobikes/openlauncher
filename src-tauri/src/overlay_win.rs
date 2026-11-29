@@ -98,14 +98,16 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
             .inner_size(640.0, 480.0)
             .build();
         match built {
-            Ok(window) => {
-                if let Ok(hwnd) = window.hwnd() {
+            Ok(window) => match window.hwnd() {
+                Ok(hwnd) => {
                     let hwnd = hwnd.0 as isize;
                     live2.overlay_hwnd.store(hwnd, Ordering::SeqCst);
                     set_passthrough(hwnd, true);
+                    crate::paths::applog("overlay: window created");
                 }
-            }
-            Err(e) => eprintln!("overlay: can't create the overlay window: {e}"),
+                Err(e) => crate::paths::applog(&format!("overlay: window has no handle: {e}")),
+            },
+            Err(e) => crate::paths::applog(&format!("overlay: can't create the overlay window: {e}")),
         }
     });
 
@@ -115,7 +117,11 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
         ("stats", Box::new(stats)),
     ] {
         let (app, live) = (app.clone(), live.clone());
-        let _ = std::thread::Builder::new().name(format!("overlay-{name}")).spawn(move || thread(app, live));
+        let _ = std::thread::Builder::new().name(format!("overlay-{name}")).spawn(move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| thread(app, live))).is_err() {
+                crate::paths::applog(&format!("overlay: the {name} thread stopped after a panic (see above)"));
+            }
+        });
     }
 }
 
@@ -834,13 +840,14 @@ fn leading_number(text: &str) -> Option<f32> {
 
 impl HardwareMonitor {
     fn connect() -> Option<Self> {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok()?;
-        for port in [8085u16] {
-            let url = format!("http://127.0.0.1:{port}/data.json");
-            let probe = tauri::async_runtime::block_on(client.get(&url).send());
-            if probe.is_ok_and(|r| r.status().is_success()) {
-                return Some(Self::Web { client, url });
-            }
+        let url = "http://127.0.0.1:8085/data.json".to_string();
+        let web = tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok()?;
+            let ok = client.get(&url).send().await.is_ok_and(|r| r.status().is_success());
+            ok.then_some(client)
+        });
+        if let Some(client) = web {
+            return Some(Self::Web { client, url });
         }
         for namespace in ["root\\LibreHardwareMonitor", "root\\OpenHardwareMonitor"] {
             if let Ok(connection) = wmi::WMIConnection::with_namespace_path(namespace) {
@@ -866,8 +873,8 @@ impl HardwareMonitor {
     }
 
     fn read_web(&self, client: &reqwest::Client, url: &str) -> (Option<f32>, Option<f32>) {
-        let Ok(response) = tauri::async_runtime::block_on(client.get(url).send()) else { return (None, None) };
-        let Ok(root) = tauri::async_runtime::block_on(response.json::<serde_json::Value>()) else { return (None, None) };
+        let fetched = tauri::async_runtime::block_on(async { client.get(url).send().await?.json::<serde_json::Value>().await });
+        let Ok(root) = fetched else { return (None, None) };
         // Every node: {Text, Value, Type, SensorId, Children}. Sensors carry Type and SensorId,
         // such as "/intelcpu/0/temperature/0" or "/gpu-nvidia/0/temperature/0".
         let mut cpu = None;
@@ -947,10 +954,22 @@ fn stats(app: AppHandle, live: Arc<Live>) {
     let pdh = Pdh::open();
     let nvml = Nvml::load();
     let total_vram = vram_total();
-    let monitor = HardwareMonitor::connect();
+    // Temperatures are a nicety: if their reader fails in any way, the rest of the HUD carries on.
+    let monitor = std::panic::catch_unwind(HardwareMonitor::connect).unwrap_or_else(|_| {
+        crate::paths::applog("overlay: the temperature reader panicked while connecting; going on without it");
+        None
+    });
     let frames = Arc::new(Mutex::new(Frames::default()));
     let mut presentmon = start_presentmon(frames.clone(), live.clone());
     let mut last = Stats::default();
+    crate::paths::applog(&format!(
+        "overlay: stats sources: nvml={} pdh={} vram_total={:?} monitor={} presentmon={}",
+        nvml.is_some(),
+        pdh.is_some(),
+        total_vram,
+        monitor.as_ref().map(|m| m.describe()).unwrap_or("none"),
+        presentmon.is_some()
+    ));
 
     let notes: Vec<String> = vec![
         match (&nvml, &pdh) {
