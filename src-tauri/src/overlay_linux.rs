@@ -64,13 +64,8 @@ pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
         paths::applog("overlay: gamescope is not installed, the game runs without the overlay");
         return None;
     };
-    // Inside an AppImage the helper must start through AppRun, which sets up the AppImage's GTK
-    // and WebKit paths; gamescope runs its command with the host's environment, and the bare
-    // binary would then fail to find WebKit's helper processes (and take the game down with it).
-    let me = match std::env::var("APPDIR") {
-        Ok(appdir) if Path::new(&appdir).join("AppRun").is_file() => PathBuf::from(appdir).join("AppRun"),
-        _ => std::env::current_exe().ok()?,
-    };
+    let exe = std::env::current_exe().ok()?;
+    let me = helper_executable(std::env::var_os("APPDIR").map(PathBuf::from).as_deref(), &exe);
     let (width, height) = screen_size(app);
     let socket = socket_path();
     let _ = std::fs::remove_file(&socket);
@@ -90,6 +85,22 @@ pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
         format!("{width}x{height}"),
         "--".into(),
     ])
+}
+
+/// What gamescope should run as the helper. Inside the launcher's own AppImage that is its
+/// AppRun, which sets up the AppImage's GTK and WebKit paths: gamescope runs its command with the
+/// host's environment, and the bare binary would then fail to find WebKit's helper processes (and
+/// take the game down with it). Inside any other AppImage, such as the Electron edition's, whose
+/// AppRun starts Electron and not this core, the binary itself is right.
+fn helper_executable(appdir: Option<&Path>, exe: &Path) -> PathBuf {
+    if let Some(appdir) = appdir {
+        let apprun = appdir.join("AppRun");
+        let ours = exe.starts_with(appdir.join("usr/bin"));
+        if ours && apprun.is_file() {
+            return apprun;
+        }
+    }
+    exe.to_path_buf()
 }
 
 /// The biggest monitor's size in pixels; gamescope would otherwise default to 1280x720.
@@ -955,5 +966,25 @@ pub mod helper {
             handle.exit(0);
         });
         app.run(|_, _| {});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apprun_only_for_our_own_appimage() {
+        let dir = std::env::temp_dir().join(format!("ol-apprun-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        std::fs::write(dir.join("AppRun"), "#!/bin/sh\n").unwrap();
+        // The Tauri AppImage: the binary sits in usr/bin, so AppRun is the way in.
+        assert_eq!(helper_executable(Some(&dir), &dir.join("usr/bin/open-launcher")), dir.join("AppRun"));
+        // The Electron AppImage: the core lives under resources/core, and that AppRun starts Electron.
+        let core = dir.join("resources/core/open-launcher");
+        assert_eq!(helper_executable(Some(&dir), &core), core);
+        // No AppImage at all.
+        assert_eq!(helper_executable(None, Path::new("/usr/bin/open-launcher")), PathBuf::from("/usr/bin/open-launcher"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
