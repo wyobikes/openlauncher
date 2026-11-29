@@ -865,10 +865,19 @@ pub mod helper {
         // read from), whatever gamescope offers; the game was started before this and is not affected.
         unsafe {
             std::env::set_var("GDK_BACKEND", "x11");
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-            // Full software repaints: inside a nested X server, WebKit's accelerated compositing
-            // can leave only the regions that changed on screen.
-            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+            // How WebKit draws inside gamescope's X server is chosen by OPEN_LAUNCHER_OVERLAY_RENDER:
+            // "gl" leaves WebKit's accelerated path alone, "software" turns compositing and the
+            // DMA-BUF renderer off. Unset means the default picked below.
+            // Default "gl": WebKit presents whole frames through GL, which gamescope composites
+            // cleanly; software painting commits partial updates into a buffer gamescope samples
+            // live, and the HUD tears and comes apart as it updates.
+            let render = std::env::var("OPEN_LAUNCHER_OVERLAY_RENDER").unwrap_or_else(|_| "gl".into());
+            if render == "software" {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+            } else if render == "nodmabuf" {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
         }
 
         // The launcher may take a moment to listen; the game is already running meanwhile.

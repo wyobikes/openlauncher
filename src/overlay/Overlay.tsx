@@ -124,7 +124,12 @@ export default function Overlay() {
     invoke<OverlayState | null>("overlay_state").then(setState);
     const unlisten = [
       listen<OverlayState>("overlay-state", (e) => setState(e.payload)),
-      listen<Stats>("overlay-stats", (e) => setStats(e.payload)),
+      listen<Stats>("overlay-stats", (e) => {
+        setStats(e.payload);
+        // Inside gamescope the window is composited from whatever the engine last committed, so
+        // every update repaints the whole page rather than only the digits that changed.
+        document.documentElement.classList.toggle("tick");
+      }),
       listen<boolean>("overlay-menu", (e) => {
         setState((s) => (s ? { ...s, menuOpen: e.payload } : s));
         if (e.payload) {

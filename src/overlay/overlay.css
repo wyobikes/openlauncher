@@ -29,6 +29,10 @@ body,
   background: transparent;
   user-select: none;
 }
+/* Alternating a harmless root style forces a full repaint on each statistics update. */
+html.tick {
+  opacity: 0.999;
+}
 .mono {
   font-family: "JetBrains Mono", "Noto Sans Mono", monospace;
 }
