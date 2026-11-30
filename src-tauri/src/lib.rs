@@ -61,6 +61,13 @@ pub fn run() {
         default_hook(info);
     }));
     let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let helper = overlay_linux::helper::args().is_some();
+    #[cfg(not(target_os = "linux"))]
+    let helper = false;
+    if !helper {
+        paths::applog(&format!("Open Launcher {} (build {}) starting", env!("CARGO_PKG_VERSION"), env!("OPEN_LAUNCHER_BUILD")));
+    }
     // Linux: gamescope starts this same binary as the overlay helper for a game (see overlay_linux.rs).
     #[cfg(target_os = "linux")]
     if let Some(args) = overlay_linux::helper::args() {

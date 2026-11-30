@@ -185,6 +185,8 @@ export interface BrowserTabs {
 
 export interface SystemInfo {
   os: "linux" | "windows" | string;
+  version: string;
+  build: string;
   umuAvailable: boolean;
   aria2Available: boolean;
   unrarAvailable: boolean;

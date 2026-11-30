@@ -140,6 +140,9 @@ pub async fn save_settings(
 pub struct SystemInfo {
     /// "linux" or "windows".
     os: String,
+    version: String,
+    /// Commit and build time, to tell builds of one version apart.
+    build: String,
     umu_available: bool,
     aria2_available: bool,
     unrar_available: bool,
@@ -156,6 +159,8 @@ pub struct SystemInfo {
 pub fn system_info(state: State<'_, AppState>) -> SystemInfo {
     SystemInfo {
         os: std::env::consts::OS.to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build: env!("OPEN_LAUNCHER_BUILD").to_string(),
         umu_available: paths::which_prefer_system("umu-run").is_some(),
         aria2_available: state.aria2.is_some(),
         unrar_available: paths::which("unrar").is_some(),

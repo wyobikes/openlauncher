@@ -53,6 +53,8 @@ struct Live {
     shown: AtomicBool,
     /// The process frozen for the menu, 0 when none is.
     suspended: AtomicU32,
+    /// Why the game could not be frozen for the menu, shown with the statistics' notes.
+    pause_note: Mutex<Option<String>>,
 }
 
 static LIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
@@ -76,6 +78,7 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
         hud_wanted: AtomicBool::new(crate::overlay::stats_visible(&app)),
         shown: AtomicBool::new(false),
         suspended: AtomicU32::new(0),
+        pause_note: Mutex::new(None),
     });
     *LIVE.lock().unwrap() = Some(live.clone());
 
@@ -158,39 +161,81 @@ pub fn set_menu_open(app: &AppHandle, open: bool) {
             let _ = window.set_focus();
         }
         force_foreground(overlay);
-        if game != 0 && crate::overlay::pause_wanted(app) {
-            suspend_game(&live, game);
-        }
+        let paused = if game == 0 {
+            "no game window found yet".to_string()
+        } else if !crate::overlay::pause_wanted(app) {
+            "off in Settings".to_string()
+        } else {
+            match suspend_game(&live, game) {
+                Ok(()) => {
+                    live.pause_note.lock().unwrap().take();
+                    "yes".to_string()
+                }
+                Err(why) => {
+                    *live.pause_note.lock().unwrap() = Some(format!("The game could not be paused for the menu: {why} It also receives your button presses while the menu is open."));
+                    format!("no ({why})")
+                }
+            }
+        };
+        crate::paths::applog(&format!("overlay: menu opened; foreground is {}; game paused: {paused}", foreground_owner(&live)));
     } else {
         resume_game(&live);
         set_passthrough(overlay, true);
         if game != 0 {
             force_foreground(game);
         }
+        crate::paths::applog(&format!("overlay: menu closed; foreground is {}", foreground_owner(&live)));
     }
+}
+
+/// Who has the foreground, for the log: us, the game, or someone else.
+fn foreground_owner(live: &Live) -> String {
+    let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+    if foreground == 0 {
+        return "nobody".into();
+    }
+    if foreground == live.overlay_hwnd.load(Ordering::SeqCst) {
+        return "the overlay".into();
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h(foreground), Some(&mut pid)) };
+    if live.pids.lock().unwrap().contains(&pid) {
+        return "the game".into();
+    }
+    let mut title = [0u16; 128];
+    let len = unsafe { GetWindowTextW(h(foreground), &mut title) }.max(0) as usize;
+    format!("another program (process {pid}, window \"{}\")", String::from_utf16_lossy(&title[..len]))
 }
 
 /// Freeze the process that owns the game window, so our button presses in the menu are not
 /// also its button presses. Windows gives controller input to every program that asks for it;
 /// taking focus away is not enough. `NtSuspendProcess` is what debuggers and Process Explorer
 /// use; it needs nothing more than being the same user.
-fn suspend_game(live: &Live, game_hwnd: isize) {
+fn suspend_game(live: &Live, game_hwnd: isize) -> Result<(), String> {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
     if live.suspended.load(Ordering::SeqCst) != 0 {
-        return;
+        return Ok(());
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(h(game_hwnd), Some(&mut pid)) };
     if pid == 0 || pid == std::process::id() {
-        return;
+        return Err("its window has no process of its own.".into());
     }
-    let Some(f) = ntdll("NtSuspendProcess") else { return };
+    let Some(f) = ntdll("NtSuspendProcess") else { return Err("Windows has no NtSuspendProcess.".into()) };
     unsafe {
-        if let Ok(process) = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) {
-            if f(process.0) == 0 {
-                live.suspended.store(pid, Ordering::SeqCst);
+        match OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) {
+            Ok(process) => {
+                let status = f(process.0);
+                let _ = CloseHandle(process);
+                if status == 0 {
+                    live.suspended.store(pid, Ordering::SeqCst);
+                    Ok(())
+                } else {
+                    Err(format!("Windows refused (status {status:#x})."))
+                }
             }
-            let _ = CloseHandle(process);
+            // Access denied: the game runs as administrator, or anti-cheat protects its process.
+            Err(e) => Err(format!("Windows would not let the launcher touch its process (it runs as administrator, or anti-cheat protects it; {}).", e.message())),
         }
     }
 }
@@ -382,8 +427,20 @@ fn client_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     }
 }
 
+/// Whether a window belongs to one of these processes.
+fn window_of(hwnd: isize, pids: &HashSet<u32>) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h(hwnd), Some(&mut pid)) };
+    hwnd != 0 && pids.contains(&pid)
+}
+
 fn tracker(app: AppHandle, live: Arc<Live>) {
     let mut last_rect = (0, 0, 0, 0);
+    // While the menu is open: when it opened, how often the foreground was asked for again,
+    // and since when some other program has had it.
+    let mut menu_since: Option<Instant> = None;
+    let mut foreground_retries = 0;
+    let mut elsewhere_since: Option<Instant> = None;
     let mut last_tree = Instant::now() - Duration::from_secs(10);
     while !live.stop.load(Ordering::SeqCst) {
         if last_tree.elapsed() > Duration::from_secs(1) {
@@ -404,9 +461,38 @@ fn tracker(app: AppHandle, live: Arc<Live>) {
             live.game_hwnd.store(game, Ordering::SeqCst);
             let minimized = unsafe { IsIconic(h(game)) }.as_bool();
             let foreground = unsafe { GetForegroundWindow() }.0 as isize;
-            let active = foreground == game || (foreground == overlay && overlay != 0);
+            let ours = foreground == overlay && overlay != 0;
+            // A game may have more than one window; any of them in front counts.
+            let games = foreground == game || window_of(foreground, &live.pids.lock().unwrap());
             let menu = live.menu_open.load(Ordering::SeqCst);
-            want_shown = !minimized && active && (menu || live.hud_wanted.load(Ordering::SeqCst));
+            // The menu is shown whoever has the foreground: it is driven by the controller,
+            // and hiding it while the game is frozen would leave nothing on screen to close.
+            want_shown = !minimized && (menu || ((games || ours) && live.hud_wanted.load(Ordering::SeqCst)));
+            if !menu {
+                (menu_since, foreground_retries, elsewhere_since) = (None, 0, None);
+            } else if overlay != 0 {
+                let since = *menu_since.get_or_insert_with(Instant::now);
+                if ours || foreground == 0 {
+                    elsewhere_since = None;
+                } else if games {
+                    elsewhere_since = None;
+                    // Windows did not hand us the foreground on the first try: ask twice more.
+                    if foreground_retries < 2 && since.elapsed() > Duration::from_millis(300 * (foreground_retries + 1)) {
+                        foreground_retries += 1;
+                        force_foreground(overlay);
+                    }
+                } else if elsewhere_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(1500) {
+                    // Some other program came to the front (Alt+Tab, the Xbox Game Bar, a
+                    // notification): close the menu and let the game go on, without pulling
+                    // the foreground back from that program.
+                    crate::paths::applog(&format!("overlay: closing the menu because the foreground went to {}", foreground_owner(&live)));
+                    live.menu_open.store(false, Ordering::SeqCst);
+                    resume_game(&live);
+                    set_passthrough(overlay, true);
+                    crate::overlay::menu_closed(&app);
+                    (menu_since, foreground_retries, elsewhere_since) = (None, 0, None);
+                }
+            }
             if let Some(rect) = client_rect(game) {
                 if rect != last_rect {
                     last_rect = rect;
@@ -842,7 +928,8 @@ impl HardwareMonitor {
     fn connect() -> Option<Self> {
         let url = "http://127.0.0.1:8085/data.json".to_string();
         let web = tauri::async_runtime::block_on(async {
-            let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().ok()?;
+            // Straight to this machine: a system-wide proxy must not get in the way.
+            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().ok()?;
             let ok = client.get(&url).send().await.is_ok_and(|r| r.status().is_success());
             ok.then_some(client)
         });
@@ -955,10 +1042,19 @@ fn stats(app: AppHandle, live: Arc<Live>) {
     let nvml = Nvml::load();
     let total_vram = vram_total();
     // Temperatures are a nicety: if their reader fails in any way, the rest of the HUD carries on.
-    let monitor = std::panic::catch_unwind(HardwareMonitor::connect).unwrap_or_else(|_| {
-        crate::paths::applog("overlay: the temperature reader panicked while connecting; going on without it");
-        None
-    });
+    let connect = || {
+        std::panic::catch_unwind(HardwareMonitor::connect).unwrap_or_else(|_| {
+            crate::paths::applog("overlay: the temperature reader panicked while connecting; going on without it");
+            None
+        })
+    };
+    let mut monitor = connect();
+    // LibreHardwareMonitor may be started after the game, or answer too slowly while the game
+    // loads: it is looked for again every few seconds, and dropped after a run of failed reads.
+    const MONITOR_RETRY: Duration = Duration::from_secs(8);
+    let mut monitor_retry = Instant::now() + MONITOR_RETRY;
+    let mut monitor_misses = 0u32;
+    let mut last_temps: (Option<f32>, Option<f32>) = (None, None);
     let frames = Arc::new(Mutex::new(Frames::default()));
     let mut presentmon = start_presentmon(frames.clone(), live.clone());
     let mut last = Stats::default();
@@ -971,25 +1067,36 @@ fn stats(app: AppHandle, live: Arc<Live>) {
         presentmon.is_some()
     ));
 
-    let notes: Vec<String> = vec![
-        match (&nvml, &pdh) {
-            (Some(_), _) => "GPU load, memory and temperature: NVIDIA driver (NVML).".to_string(),
-            (None, Some(_)) => "GPU load and memory: Windows performance counters. No NVIDIA driver library found, so no GPU temperature from the driver.".to_string(),
-            (None, None) => "GPU: no source found (neither the NVIDIA driver library nor Windows' GPU counters).".to_string(),
-        },
-        match &monitor {
-            Some(m) => format!("CPU temperature (and GPU temperature on AMD and Intel): {}.", m.describe()),
-            None => "CPU temperature: none. Windows cannot read it without a driver. Run LibreHardwareMonitor with Options > Remote Web Server turned on (port 8085) and it is picked up, along with AMD and Intel GPU temperatures.".to_string(),
-        },
-        if system.is_some() { "CPU load and RAM: Windows.".to_string() } else { "CPU load and RAM: could not be read.".to_string() },
-    ];
+    let gpu_note = match (&nvml, &pdh) {
+        (Some(_), _) => "GPU load, memory and temperature: NVIDIA driver (NVML).",
+        (None, Some(_)) => "GPU load and memory: Windows performance counters. No NVIDIA driver library found, so no GPU temperature from the driver.",
+        (None, None) => "GPU: no source found (neither the NVIDIA driver library nor Windows' GPU counters).",
+    };
+    let system_note = if system.is_some() { "CPU load and RAM: Windows." } else { "CPU load and RAM: could not be read." };
 
     while !live.stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(1000));
         if live.stop.load(Ordering::SeqCst) {
             break;
         }
-        let mut stats = Stats { vram_total: total_vram, notes: notes.clone(), ..Default::default() };
+        if monitor.is_none() && Instant::now() >= monitor_retry {
+            monitor = connect();
+            monitor_retry = Instant::now() + MONITOR_RETRY;
+            monitor_misses = 0;
+            if let Some(m) = &monitor {
+                crate::paths::applog(&format!("overlay: temperature source found: {}", m.describe()));
+            }
+        }
+        let mut notes = vec![
+            gpu_note.to_string(),
+            match &monitor {
+                Some(m) => format!("CPU temperature (and GPU temperature on AMD and Intel): {}.", m.describe()),
+                None => "CPU temperature: none. Windows cannot read it without a driver. Run LibreHardwareMonitor with Options > Remote Web Server turned on (port 8085) and it is picked up within a few seconds, along with AMD and Intel GPU temperatures.".to_string(),
+            },
+            system_note.to_string(),
+        ];
+        notes.extend(live.pause_note.lock().unwrap().clone());
+        let mut stats = Stats { vram_total: total_vram, notes, ..Default::default() };
         if let Some(system) = system.as_mut() {
             system.refresh_cpu_usage();
             system.refresh_memory();
@@ -1013,10 +1120,24 @@ fn stats(app: AppHandle, live: Arc<Live>) {
                 stats.vram_used = stats.vram_used.or(memory);
             }
         }
-        if let Some(monitor) = &monitor {
-            let (cpu_temp, gpu_temp) = monitor.read();
-            stats.cpu_temp = cpu_temp;
-            stats.gpu_temp = stats.gpu_temp.or(gpu_temp);
+        if let Some(m) = &monitor {
+            let temps = m.read();
+            if temps == (None, None) {
+                // One slow answer keeps the last reading on screen; a run of them means the
+                // source is gone, and it is looked for afresh.
+                monitor_misses += 1;
+                if monitor_misses >= 5 {
+                    crate::paths::applog(&format!("overlay: no temperatures from {} for {monitor_misses} readings; looking for it again", m.describe()));
+                    monitor = None;
+                    monitor_retry = Instant::now() + MONITOR_RETRY;
+                    last_temps = (None, None);
+                }
+            } else {
+                monitor_misses = 0;
+                last_temps = temps;
+            }
+            stats.cpu_temp = last_temps.0;
+            stats.gpu_temp = stats.gpu_temp.or(last_temps.1);
         }
         {
             let pids = live.pids.lock().unwrap();

@@ -259,6 +259,19 @@ pub fn toggle_menu(app: &AppHandle) {
     push_state(app);
 }
 
+/// The platform side closed the menu by itself (another program took the foreground) and has
+/// already put its own things back; this records it and tells the overlay's page.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn menu_closed(app: &AppHandle) {
+    {
+        let mut session = SESSION.lock().unwrap();
+        let Some(s) = session.as_mut() else { return };
+        s.menu_open = false;
+    }
+    emit_overlay(app, "overlay-menu", false);
+    push_state(app);
+}
+
 /// Whether the statistics should be on screen right now.
 pub fn stats_visible(app: &AppHandle) -> bool {
     settings(app).show_stats

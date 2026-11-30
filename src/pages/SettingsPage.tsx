@@ -260,6 +260,10 @@ export default function SettingsPage({
         <table className="paths">
           <tbody>
             <tr>
+              <td>Version</td>
+              <td><code>{info.version} (build {info.build})</code></td>
+            </tr>
+            <tr>
               <td>App data</td>
               <td><code>{info.baseDir}</code></td>
             </tr>
