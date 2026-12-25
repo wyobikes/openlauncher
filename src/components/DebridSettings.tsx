@@ -64,13 +64,15 @@ export default function DebridSettings({ onChanged }: { onChanged: () => void })
 
   return (
     <div className="form">
+      <div className="provider-list">
       {(["realdebrid", "torbox"] as Provider[]).map((p) => {
         const linked = p === "realdebrid" ? status.realdebridLinked : status.torboxLinked;
         const account = accounts[p];
         return (
-          <div key={p} className={`provider-card ${status.active === p ? "active" : ""}`}>
+          <div key={p} className="provider-card">
             <div className="provider-head">
               <b>{PROVIDER_LABEL[p]}</b>
+              <span className="spacer" />
               {linked && status.active === p && <span className="tag ok">In use</span>}
               {linked && status.active !== p && <button onClick={() => activate(p)}>Use this</button>}
               {linked && <button className="danger" onClick={() => unlink(p)}>Unlink</button>}
@@ -114,8 +116,12 @@ export default function DebridSettings({ onChanged }: { onChanged: () => void })
           </div>
         );
       })}
+      </div>
       {status.active && (
-        <button onClick={() => activate(null)}>Stop using debrid (download everything directly)</button>
+        <div className="actions">
+          <button onClick={() => activate(null)}>Stop using debrid</button>
+          <span className="small muted">Everything then downloads directly.</span>
+        </div>
       )}
     </div>
   );

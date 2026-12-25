@@ -12,6 +12,7 @@ Open Launcher is experimental and at version 0.1.0. Expect rough edges.
 - **In-game overlay.** Press the controller's Guide button (the Xbox button) while a game runs and a menu opens over it: return to the game, return to the desktop, or show statistics in a corner. On Linux the game runs inside gamescope for this. See [In-game overlay](#in-game-overlay).
 - **Debrid.** Link a [Real-Debrid](https://real-debrid.com/) or [TorBox](https://torbox.app/) account and magnet links and one-click-hoster links are fetched through it.
 - **Devices.** Pair your machines over [Syncthing](https://syncthing.net/), copy games between them without re-downloading, and keep saves in sync. Everything stays on your own devices; there is no server.
+  Pairing takes a PIN from each side: every PC shows a six-digit PIN on its Devices page, and two PCs pair only after each has had the other's PIN typed into it. A PIN works once, and changes after five wrong tries.
 - **Saves.** Save locations are detected automatically, backed up, and synced between paired devices.
 
 Open Launcher is not affiliated with Valve or Steam. The download tools exist for convenience and are meant for games you have legitimately acquired.
@@ -33,7 +34,11 @@ The first time device sync is turned on, Windows Firewall asks to allow the laun
 
 ## In-game overlay
 
-Press the controller's Guide button (the Xbox button) while a game is running. A menu opens over the game, in the launcher's own look, with three items:
+The overlay has two parts, both turned on in Settings, In-game overlay.
+
+**Statistics** sit in a corner of the game while you play: FPS, CPU and GPU load and temperature, memory. They are shown on top of the game and never take the mouse, keyboard or controller from it. Position and level of detail are chosen in Settings.
+
+**The Guide button menu is experimental and off by default.** A menu has to take input away from the game and hand it back, and that does not work reliably with every game yet. With it turned on, press the controller's Guide button (the Xbox button) while a game is running. A menu opens over the game, in the launcher's own look, with three items:
 
 - **Return to game** closes the menu.
 - **Return to desktop** minimizes the game and brings the launcher forward.
@@ -55,6 +60,27 @@ The menu's statistics page lists which of these sources were found on your machi
 **How it works on Linux.** With the overlay on, the game runs inside [gamescope](https://github.com/ValveSoftware/gamescope), Valve's nested compositor (install it from your distribution; without it games run as before and the overlay stays off). The launcher reads the controller straight from the kernel for the Guide button, and holds the controller while the menu is open so the game gets none of those presses: no pausing needed. The menu is drawn by a small helper the launcher starts inside gamescope, marked as a gamescope overlay so it sits above the game. FPS comes from gamescope's own per-frame timings, the same figures MangoHud shows; GPU load, memory and temperature from the amdgpu driver's sysfs or the NVIDIA driver, and on Intel and other GPUs from the kernel's per-program GPU accounting (the figures `gputop` shows), added up over your running programs; CPU temperature from the kernel's sensors (k10temp, zenpower or coretemp); CPU load and RAM from /proc. No extra software is needed for any of it. An integrated Intel GPU has no temperature sensor of its own, so GPU temperature shows a dash there; the CPU temperature covers the same chip. "Return to desktop" brings the launcher forward and, on an X11 desktop, minimizes the game; a Wayland desktop does not let one program minimize another's window, so there the game stays where it is.
 
 **Limits.** On Windows the overlay floats over games that run borderless or with Windows' fullscreen optimizations, which is the default; a game in old-style exclusive fullscreen hides it. If a game's launcher process exits after starting the real game, the launcher treats the game as stopped and the overlay stops with it. On Linux a controller that Steam has claimed through Steam Input is invisible to the launcher while Steam runs.
+
+## Developer build (Windows)
+
+`./scripts/build-release.sh windows-dev` makes a second Windows package, `OpenLauncher-<version>-windows-x64-dev.zip`. It is the same launcher with one addition: a small diagnostics server that speaks [MCP](https://modelcontextprotocol.io), so a coding assistant such as Claude Code on another computer of your network can look at a problem on the Windows machine directly. The ordinary build does not contain the server at all.
+
+What the server offers, all of it read-only:
+
+- `launcher_info`: version and build, overlay settings, running games, and the list of log files.
+- `read_log`: the end of a log file, or everything written since a given position, which is how a log is followed live.
+- `overlay_status`: whether an overlay session is on, where temperatures come from and what is wrong with that source, and the statistics last sent to the HUD.
+- `probe_hardware_monitor`: whether LibreHardwareMonitor is running, what listens on its web server's port, and what its sensor page answers at each address, with a plain conclusion.
+
+It cannot change settings, start programs of the caller's choosing, or read files outside the launcher's log folder. Every request needs a token, made on first start and kept in `~/.openlauncher/dev-mcp.json`. It listens on port 47815 over plain HTTP, so use it on a network you trust; Windows Firewall asks once to allow it, and private networks are enough.
+
+To connect, open Settings in the developer build. The "Developer build" card shows the server's address and a ready-made command, which you run on the computer where Claude Code is:
+
+```
+claude mcp add --transport http open-launcher-windows http://<windows-pc>:47815/mcp --header "Authorization: Bearer <token>"
+```
+
+The developer build uses the same app data as the ordinary one, so the library and settings are the same. Whichever build is running, the overlay also writes to `logs/launcher.log` why temperatures are missing, each time the reason changes.
 
 ## Build from source
 

@@ -34,7 +34,7 @@ export default function ChromiumPage({
           : decodeURIComponent(url.split("?")[0].split("/").pop() || "file");
         const via =
           e.payload.handledBy === "browser" ? "downloading in the browser" : e.payload.handledBy === "aria2" ? "fast download" : e.payload.handledBy;
-        add(`⤓ ${name} → Downloads (${via})`);
+        add(`${name} sent to Downloads (${via})`);
       }),
       listen<string>("browser-error", (e) => add(e.payload, true)),
     ];

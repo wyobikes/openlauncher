@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, Game, SteamResult, errorText } from "../api";
 import Modal from "./Modal";
+import Icon from "./Icon";
 
 const DISMISS_KEY = "identify-dismissed";
 
@@ -99,7 +100,7 @@ export function IdentifyPrompt({ game, onApplied }: { game: Game; onApplied: () 
             setState("hidden");
           }}
         >
-          ✕
+          <Icon name="close" />
         </button>
       </div>
       {error && <div className="small warn">{error}</div>}

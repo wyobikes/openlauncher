@@ -10,22 +10,25 @@ import SettingsPage from "./pages/SettingsPage";
 import DevicesPage from "./pages/DevicesPage";
 import AboutPage from "./pages/AboutPage";
 import "./App.css";
+import Icon from "./components/Icon";
 
 export type Page = "library" | "downloads" | "devices" | "proton" | "browser" | "settings" | "about";
 
-const NAV: { id: Page; label: string; icon: string }[] = [
-  { id: "library", label: "Library", icon: "▦" },
-  { id: "browser", label: "Browser", icon: "◍" },
-  { id: "downloads", label: "Downloads", icon: "⤓" },
-  { id: "devices", label: "Devices", icon: "⇄" },
-  { id: "proton", label: "Proton", icon: "⚛" },
-  { id: "settings", label: "Settings", icon: "⚙" },
+const NAV: { id: Page; label: string }[] = [
+  { id: "library", label: "Library" },
+  { id: "browser", label: "Browser" },
+  { id: "downloads", label: "Downloads" },
+  { id: "devices", label: "Devices" },
+  { id: "proton", label: "Proton" },
+  { id: "settings", label: "Settings" },
 ];
 
 export default function App() {
   const [page, setPage] = useState<Page>("library");
   // Bumped when the Library tab is clicked, so an open game page goes back to the grid.
   const [libraryHome, setLibraryHome] = useState(0);
+  // Which Settings section to bring into view when another page sends the user there.
+  const [settingsSection, setSettingsSection] = useState<string | null>(null);
   const [games, setGames] = useState<Game[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
   const [downloads, setDownloads] = useState<Download[]>([]);
@@ -89,11 +92,12 @@ export default function App() {
       <nav className="sidebar">
         <div className="brand">Open Launcher</div>
         {NAV.filter((n) => !(n.id === "proton" && info.os === "windows")).map((n) => (
-          <button key={n.id} className={`nav-item ${page === n.id ? "active" : ""}`} onClick={() => {
+          <button key={n.id} className={`nav-item ${page === n.id ? "active" : ""}`} aria-current={page === n.id ? "page" : undefined} onClick={() => {
               setPage(n.id);
+              setSettingsSection(null);
               if (n.id === "library") setLibraryHome((k) => k + 1);
             }}>
-            <span className="nav-icon">{n.icon}</span>
+            <Icon name={n.id} />
             {n.label}
             {n.id === "downloads" && activeDownloads > 0 && <span className="badge">{activeDownloads}</span>}
             {n.id === "downloads" && readyDownloads > 0 && <span className="badge ready">{readyDownloads}</span>}
@@ -103,7 +107,7 @@ export default function App() {
           {!info.aria2Available && <div className="warn small">aria2 not found</div>}
           {running.size > 0 && <div className="small muted">{running.size} game(s) running</div>}
           <button className={`nav-item ${page === "about" ? "active" : ""}`} onClick={() => setPage("about")}>
-            <span className="nav-icon">ⓘ</span>
+            <Icon name="about" />
             About
           </button>
         </div>
@@ -133,10 +137,11 @@ export default function App() {
           ))}
         {page === "about" && <AboutPage windows={info.os === "windows"} />}
         {page === "devices" && (
-          <DevicesPage settings={settings} games={games} onGoSettings={() => setPage("settings")} run={run} />
+          <DevicesPage settings={settings} games={games} onGoSettings={() => { setSettingsSection("sync"); setPage("settings"); }} run={run} />
         )}
         {page === "settings" && (
           <SettingsPage
+            section={settingsSection}
             settings={settings}
             info={info}
             onSaved={(s) => {

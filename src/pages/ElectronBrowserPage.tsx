@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { PROVIDER_LABEL, Settings, api, errorText } from "../api";
+import Icon from "../components/Icon";
 
 /** Electron edition: the browser lives inside this page, with real Chromium tabs. */
 
@@ -50,7 +51,7 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
           : decodeURIComponent(url.split("?")[0].split("/").pop() || "file");
         const via =
           e.payload.handledBy === "browser" ? "downloading in the browser" : e.payload.handledBy === "aria2" ? "fast download" : `via ${e.payload.handledBy}`;
-        setStatus({ text: `⤓ ${name} sent to Downloads (${via})` });
+        setStatus({ text: `${name} sent to Downloads (${via})` });
       }),
       listen<string>("browser-error", (e) => setStatus({ text: e.payload, error: true })),
     ];
@@ -72,7 +73,7 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
   const sendToDebrid = async () => {
     try {
       const via = await api.debridSend(await browser().currentUrl());
-      setStatus({ text: `⚡ Sent this page to ${via}` });
+      setStatus({ text: `Sent this page to ${via}` });
     } catch (e) {
       setStatus({ text: errorText(e), error: true });
     }
@@ -107,26 +108,26 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
                 browser().closeTab(t.id);
               }}
             >
-              ✕
+              <Icon name="close" />
             </button>
           </div>
         ))}
-        <button className="icon-btn new-tab" title="New tab (Ctrl+T)" onClick={() => browser().newTab()}>
-          +
+        <button className="icon-btn new-tab" title="New tab (Ctrl+T)" aria-label="New tab (Ctrl+T)" onClick={() => browser().newTab()}>
+          <Icon name="plus" />
         </button>
       </div>
       <div className="browser-bar">
-        <button className="icon-btn" title="Back" disabled={!active?.canGoBack} onClick={() => browser().action("back")}>
-          ←
+        <button className="icon-btn" title="Back" aria-label="Back" disabled={!active?.canGoBack} onClick={() => browser().action("back")}>
+          <Icon name="back" />
         </button>
-        <button className="icon-btn" title="Forward" disabled={!active?.canGoForward} onClick={() => browser().action("forward")}>
-          →
+        <button className="icon-btn" title="Forward" aria-label="Forward" disabled={!active?.canGoForward} onClick={() => browser().action("forward")}>
+          <Icon name="forward" />
         </button>
-        <button className="icon-btn" title={active?.loading ? "Stop" : "Reload"} onClick={() => browser().action(active?.loading ? "stop" : "reload")}>
-          {active?.loading ? "✕" : "↻"}
+        <button className="icon-btn" title={active?.loading ? "Stop" : "Reload"} aria-label={active?.loading ? "Stop" : "Reload"} onClick={() => browser().action(active?.loading ? "stop" : "reload")}>
+          <Icon name={active?.loading ? "close" : "reload"} />
         </button>
-        <button className="icon-btn" title="Home" onClick={() => go(settings.browserHome)}>
-          ⌂
+        <button className="icon-btn" title="Home" aria-label="Home" onClick={() => go(settings.browserHome)}>
+          <Icon name="home" />
         </button>
         <input
           ref={addressRef}
@@ -143,15 +144,15 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
           spellCheck={false}
         />
         <button className={`icon-btn shield ${shieldOn ? "on" : "off"}`} title={shieldTitle} onClick={() => browser().toggleAdblock()}>
-          🛡
+          <Icon name="shield" />
         </button>
         {settings.debridProvider && (
-          <button className="icon-btn" title={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} onClick={sendToDebrid}>
-            ⚡
+          <button className="icon-btn" title={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} aria-label={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} onClick={sendToDebrid}>
+            <Icon name="bolt" />
           </button>
         )}
-        <button className="icon-btn" title="Browser activity log" onClick={() => api.browserOpenLog().catch((e) => notify(errorText(e)))}>
-          ≡
+        <button className="icon-btn" title="Browser activity log" aria-label="Browser activity log" onClick={() => api.browserOpenLog().catch((e) => notify(errorText(e)))}>
+          <Icon name="menu" />
         </button>
       </div>
       <div className="browser-status">

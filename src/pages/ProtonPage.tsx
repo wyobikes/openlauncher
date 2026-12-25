@@ -77,7 +77,7 @@ export default function ProtonPage({
       </header>
 
       <section className="card">
-        <h3>Installed</h3>
+        <h2>Installed</h2>
         {installed.length === 0 && <p className="muted">No Proton builds found. Download one below.</p>}
         <div className="list">
           {installed.map((p) => (

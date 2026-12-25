@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import Icon from "./Icon";
 
 export default function Modal({
   title,
@@ -17,7 +18,7 @@ export default function Modal({
         <div className="modal-head">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="close" />
           </button>
         </div>
         <div className="modal-body">{children}</div>

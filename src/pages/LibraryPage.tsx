@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, Game, Settings, artSrc, formatDate, formatDuration } from "../api";
 import GameDetail from "../components/GameDetail";
 import Modal from "../components/Modal";
+import Icon from "../components/Icon";
 
 export default function LibraryPage({
   homeToken,
@@ -77,7 +78,21 @@ export default function LibraryPage({
       ) : (
         <div className="game-grid">
           {shown.map((g) => (
-            <div key={g.id} className="game-card" onClick={() => setSelected(g.id)}>
+            <div
+              key={g.id}
+              className="game-card"
+              role="button"
+              tabIndex={0}
+              aria-label={`${g.name}: open game page`}
+              onClick={() => setSelected(g.id)}
+              onKeyDown={(e) => {
+                // Only when the card itself has focus, not the Play button inside it.
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  setSelected(g.id);
+                }
+              }}
+            >
               {g.art?.portrait ? (
                 <img className="game-art" src={artSrc(g.art.portrait)} alt="" loading="lazy" />
               ) : (
@@ -100,7 +115,7 @@ export default function LibraryPage({
                   run(() => (running.has(g.id) ? api.stopGame(g.id) : api.launchGame(g.id)));
                 }}
               >
-                {running.has(g.id) ? "Stop" : "▶ Play"}
+                {running.has(g.id) ? <><Icon name="stop" /> Stop</> : <><Icon name="play" /> Play</>}
               </button>
             </div>
           ))}

@@ -8,7 +8,10 @@ export default function SettingsPage({
   info,
   onSaved,
   run,
+  section,
 }: {
+  /** A section to scroll to on arrival ("sync"), when another page sent the user here. */
+  section?: string | null;
   settings: Settings;
   info: SystemInfo;
   onSaved: (s: Settings) => void;
@@ -21,6 +24,9 @@ export default function SettingsPage({
     api.listProton().then(setProtons);
 
   }, []);
+  useEffect(() => {
+    if (section) document.getElementById(`settings-${section}`)?.scrollIntoView({ block: "start" });
+  }, [section]);
   const reloadSettings = async () => {
     const fresh = await api.getSettings();
     setS((prev) => ({ ...prev, debridProvider: fresh.debridProvider }));
@@ -47,7 +53,7 @@ export default function SettingsPage({
       </header>
 
       <section className="card form">
-        <h3>Library</h3>
+        <h2>Library</h2>
         <label className="field">
           <span>Library folder</span>
           <div className="row">
@@ -59,9 +65,10 @@ export default function SettingsPage({
         </label>
       </section>
 
+      {/* Everything here is about Proton; a Windows game simply runs. */}
+      {!win && (
       <section className="card form">
-        <h3>Running games</h3>
-        {!win && (
+        <h2>Running games</h2>
         <>
         <div className="field-row">
           <label className="field">
@@ -91,7 +98,6 @@ export default function SettingsPage({
           Qt launcher did.
         </div>
         </>
-        )}
         <label className="field">
           <span>Default launch options</span>
           <input
@@ -103,37 +109,23 @@ export default function SettingsPage({
           <div className="small muted">Used for games that have no launch options of their own.</div>
         </label>
       </section>
+      )}
 
       <section className="card form">
-        <h3>In-game overlay</h3>
+        <h2>In-game overlay</h2>
         <div className="small muted">
-          Press the controller's Guide button (the Xbox button) while a game runs to open a menu over it: return to the
-          game, return to the desktop, or show statistics in a corner.{" "}
-          {win
-            ? "Windows games never see the Guide button, so nothing is taken from them."
-            : "The game runs inside gamescope, and the launcher holds the controller while the menu is open, so the game gets none of those presses."}
+          Statistics in a corner of the game while you play: frames per second, CPU and GPU load and temperature,
+          memory. They sit on top of the game and never take the mouse, keyboard or controller from it.
         </div>
         <label className="check">
-          <input type="checkbox" checked={s.overlay.enabled} onChange={(e) => setOverlay({ enabled: e.target.checked })} />
-          Watch the Guide button while a game is running
-        </label>
-        <label className="check">
           <input type="checkbox" checked={s.overlay.showStats} onChange={(e) => setOverlay({ showStats: e.target.checked })} />
-          Show statistics as soon as a game starts (the menu can turn them on and off at any time)
+          Show statistics while a game runs
         </label>
-        {win && (
-        <label className="check">
-          <input type="checkbox" checked={s.overlay.pauseGame} onChange={(e) => setOverlay({ pauseGame: e.target.checked })} />
-          Pause the game while the menu is open. Windows gives controller input to every program that asks for it, so
-          without this your button presses in the menu also reach the game. The game is frozen in place and continues
-          the moment the menu closes; turn this off for online games that drop the connection when paused.
-        </label>
-        )}
         {!win && (
           <div className="small muted">
             Needs gamescope{info.gamescopeAvailable ? ", which is installed" : ", which is not installed: sudo pacman -S gamescope (Arch) or sudo apt install gamescope (Debian, Ubuntu)"}.
             FPS comes from gamescope's own frame timings, GPU figures from the amdgpu or NVIDIA driver (on Intel, from the kernel's GPU accounting), temperatures from
-            the kernel's sensors. Without gamescope, games run as before and the overlay stays off.
+            the kernel's sensors. Without gamescope, games run as before and the overlay stays off. Games only run inside gamescope when statistics or the menu are turned on, and a change takes effect the next time a game starts.
           </div>
         )}
         <div className="field-row">
@@ -155,6 +147,27 @@ export default function SettingsPage({
             </select>
           </label>
         </div>
+        <label className="check">
+          <input type="checkbox" checked={s.overlay.guideMenu} onChange={(e) => setOverlay({ guideMenu: e.target.checked })} />
+          Guide button menu (experimental)
+        </label>
+        <div className="small muted">
+          Press the controller's Guide button (the Xbox button) while a game runs to open a menu over it: return to the
+          game, return to the desktop, or change the statistics. Off by default, because the menu has to take input
+          away from the game and hand it back, and that does not work reliably with every game yet: a game can be left
+          without mouse or controller input until you click it or switch back to it.{" "}
+          {win
+            ? "Windows games never see the Guide button itself, so nothing is taken from them."
+            : "The launcher holds the controller while the menu is open, so the game gets none of those presses."}
+        </div>
+        {win && s.overlay.guideMenu && (
+        <label className="check">
+          <input type="checkbox" checked={s.overlay.pauseGame} onChange={(e) => setOverlay({ pauseGame: e.target.checked })} />
+          Pause the game while the menu is open. Windows gives controller input to every program that asks for it, so
+          without this your button presses in the menu also reach the game. The game is frozen in place and continues
+          the moment the menu closes; turn this off for online games that drop the connection when paused.
+        </label>
+        )}
         {win && (
           <>
             <div className="small muted">
@@ -163,8 +176,7 @@ export default function SettingsPage({
               ask for permission once), then sign out and back in. GPU figures come from the graphics driver or Windows'
               own counters, and only NVIDIA's driver reports a temperature. For CPU temperature, and GPU temperature on AMD and
               Intel, run LibreHardwareMonitor with its Options, Remote Web Server turned on (the default port, 8085);
-              Windows has no other way to read them. The menu's statistics page lists where each figure comes from on
-              this machine.
+              Windows has no other way to read them; any address its web server listens on is found.
             </div>
             <div className="actions">
               <button
@@ -183,7 +195,7 @@ export default function SettingsPage({
       </section>
 
       <section className="card form">
-        <h3>Downloads</h3>
+        <h2>Downloads</h2>
         <label className="check">
           <input
             type="checkbox"
@@ -224,8 +236,42 @@ export default function SettingsPage({
         </div>
       </section>
 
+      <section className="card form" id="settings-sync">
+        <h2>Device sync</h2>
+        <div className="small muted">
+          Syncs game saves between your PCs and copies games from one PC to another over your home network. It uses a
+          built-in copy of Syncthing that only talks to your local network. Pair your PCs on the Devices page once this
+          is on.
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={s.syncEnabled} onChange={(e) => set("syncEnabled", e.target.checked)} />
+          Turn on device sync
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span>This PC's name</span>
+            <input value={s.deviceName} onChange={(e) => set("deviceName", e.target.value)} spellCheck={false} />
+          </label>
+          <label className="field">
+            <span>Port</span>
+            <input
+              type="number"
+              min={1024}
+              max={65535}
+              value={s.syncPort}
+              onChange={(e) => set("syncPort", Number(e.target.value) || 0)}
+            />
+          </label>
+        </div>
+        <div className="small muted">
+          The name is what your other PCs see. The port carries sync traffic to this PC; 9999 is the default.
+          {win && " Windows Firewall asks once to allow the launcher and Syncthing: allow private networks."} Changes
+          apply when you press Save.
+        </div>
+      </section>
+
       <section className="card form">
-        <h3>Debrid service</h3>
+        <h2>Debrid service</h2>
         <div className="small muted">
           Real-Debrid and TorBox download torrents and files from one-click hosters on their own servers. Links then
           come down at full speed over HTTPS, and you don't torrent from your own connection. Link an account and pick
@@ -239,12 +285,12 @@ export default function SettingsPage({
         <label className="check">
           <input type="checkbox" checked={s.debridForHosters} onChange={(e) => set("debridForHosters", e.target.checked)} />
           Send links to supported file hosters (1fichier, Mega, Rapidgator…) through the debrid service. In the
-          browser, the ⚡ button sends the page you're on.
+          browser, the lightning button in the toolbar sends the page you're on.
         </label>
       </section>
 
       <section className="card form">
-        <h3>Browser</h3>
+        <h2>Browser</h2>
         <label className="field">
           <span>Home page</span>
           <input value={s.browserHome} onChange={(e) => set("browserHome", e.target.value)} />
@@ -255,8 +301,31 @@ export default function SettingsPage({
         </div>
       </section>
 
+      {info.devServer && (
+        <section className="card">
+          <h2>Developer build</h2>
+          <div className="small muted">
+            This build runs a diagnostics server so a coding assistant on another computer of your network can read
+            the launcher's logs and see what the in-game overlay knows. It is read-only: it cannot change settings,
+            start programs or read files outside the log folder, and every request needs the token below. It speaks
+            plain HTTP, so use it on a network you trust. Windows may ask once to allow it through the firewall;
+            allow private networks.
+          </div>
+          {info.devServer.problem ? (
+            <div className="small" style={{ color: "var(--danger, #e06c75)" }}>Not running: {info.devServer.problem}</div>
+          ) : (
+            <div className="small">Listening at <code>{info.devServer.url}</code></div>
+          )}
+          <div className="small muted">On the computer where Claude Code runs, connect it with this command (it contains the token):</div>
+          <pre className="small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", userSelect: "all" }}>{info.devServer.command}</pre>
+          <div className="row">
+            <button onClick={() => navigator.clipboard?.writeText(info.devServer!.command)}>Copy command</button>
+          </div>
+        </section>
+      )}
+
       <section className="card">
-        <h3>Where things are</h3>
+        <h2>Where things are</h2>
         <table className="paths">
           <tbody>
             <tr>
@@ -287,7 +356,7 @@ export default function SettingsPage({
             </tr>
           </tbody>
         </table>
-        <h3>Tools</h3>
+        <h2>Tools</h2>
         <ul className="tools">
           <li className={info.aria2Available ? "ok-text" : "warn"}>aria2 {info.aria2Available ? "bundled, running" : "missing (should be bundled next to the launcher)"}</li>
           {!win && <li className={info.umuAvailable ? "ok-text" : "muted"}>umu-launcher {info.umuAvailable ? "bundled (the system's copy is used when installed)" : "missing (should be bundled)"}</li>}

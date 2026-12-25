@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, Download, ExeCandidate, PROVIDER_LABEL, formatBytes } from "../api";
+import { api, Download, ExeCandidate, PROVIDER_LABEL, formatBytes, IS_WINDOWS } from "../api";
 import ExePicker from "../components/ExePicker";
 import Modal from "../components/Modal";
+import Icon from "../components/Icon";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
   remote: "On debrid server",
@@ -122,8 +123,8 @@ export default function DownloadsPage({
                 )}
                 {d.result && <button onClick={() => run(() => api.openFolder(d.result!))}>Open</button>}
                 {d.status !== "processing" && (
-                  <button className="icon-btn" title="Remove" onClick={() => setCancelling(d)}>
-                    ✕
+                  <button className="icon-btn" title="Remove" aria-label="Remove" onClick={() => setCancelling(d)}>
+                    <Icon name="close" />
                   </button>
                 )}
               </div>
@@ -250,8 +251,17 @@ function ImportDialog({
       </label>
       {selected?.installer && (
         <p className="notice">
-          This looks like an installer. It runs inside the game's own prefix. When it finishes, open the game,
-          go to <b>Properties</b>, and pick the installed .exe from the list. It will be under <code>pfx/drive_c</code>.
+          {IS_WINDOWS ? (
+            <>
+              This looks like an installer. Press Play to run it and install the game. When it finishes, open the game,
+              go to <b>Properties</b>, and pick the installed .exe with Browse.
+            </>
+          ) : (
+            <>
+              This looks like an installer. It runs inside the game's own prefix. When it finishes, open the game, go
+              to <b>Properties</b>, and pick the installed .exe from the list. It will be under <code>pfx/drive_c</code>.
+            </>
+          )}
         </p>
       )}
       <p className="small muted">Folder: {folder}</p>

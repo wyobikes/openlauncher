@@ -6,6 +6,7 @@ import { IdentifyPrompt, SteamSearchDialog } from "./IdentifyGame";
 import SavesPanel from "./SavesPanel";
 import ExePicker from "./ExePicker";
 import Modal from "./Modal";
+import Icon from "./Icon";
 
 /** Common Steam-style launch options, offered as one-click inserts. */
 const PRESETS: { label: string; text: string; hint: string }[] = [
@@ -134,13 +135,13 @@ export default function GameDetail({
         </div>
       )}
       <header className="page-head">
-        <button className="icon-btn" onClick={onBack} aria-label="Back">
-          ←
+        <button className="icon-btn" onClick={onBack} aria-label="Back to the library" title="Back to the library">
+          <Icon name="back" />
         </button>
         <h1>{game.name}</h1>
         {running ? (
           <button className="danger big" onClick={() => run(() => api.stopGame(game.id))}>
-            ■ Stop
+            <Icon name="stop" /> Stop
           </button>
         ) : (
           <button
@@ -150,7 +151,7 @@ export default function GameDetail({
               run(() => api.launchGame(game.id));
             }}
           >
-            ▶ Play
+            <Icon name="play" /> Play
           </button>
         )}
       </header>
@@ -212,7 +213,7 @@ export default function GameDetail({
         <SavesPanel game={game} settings={settings} onChanged={onChanged} run={run} />
       ) : tab === "console" ? (
         <pre className="console" ref={logRef}>
-          {log || "Nothing logged yet. Start the game to see Proton's output here."}
+          {log || (windows ? "Nothing logged yet. Start the game to see what it prints here." : "Nothing logged yet. Start the game to see Proton's output here.")}
         </pre>
       ) : (
         <div className="form">
@@ -250,6 +251,7 @@ export default function GameDetail({
           </div>
           )}
 
+          {!windows && (
           <label className="field">
             <span>Launch options</span>
             <textarea
@@ -273,6 +275,7 @@ export default function GameDetail({
               ))}
             </div>
           </label>
+          )}
 
           {!windows && (
           <label className="check">
@@ -313,9 +316,11 @@ export default function GameDetail({
               Remove game
             </button>
           </div>
+          {!windows && (
           <div className="small muted">
             Prefix: <code>{game.prefix}</code>
           </div>
+          )}
         </div>
       )}
 
@@ -332,17 +337,19 @@ export default function GameDetail({
           }
         />
       )}
-      {removing && <RemoveDialog game={game} onClose={() => setRemoving(false)} onRemoved={() => { onChanged(); onBack(); }} run={run} />}
+      {removing && <RemoveDialog windows={windows} game={game} onClose={() => setRemoving(false)} onRemoved={() => { onChanged(); onBack(); }} run={run} />}
     </div>
   );
 }
 
 function RemoveDialog({
+  windows,
   game,
   onClose,
   onRemoved,
   run,
 }: {
+  windows: boolean;
   game: Game;
   onClose: () => void;
   onRemoved: () => void;
@@ -376,10 +383,12 @@ function RemoveDialog({
         <input type="checkbox" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} />
         Also delete the game files in <code>{game.installDir}</code> (only allowed inside your library folder)
       </label>
+      {!windows && (
       <label className="check">
         <input type="checkbox" checked={deletePrefix} onChange={(e) => setDeletePrefix(e.target.checked)} />
         Also delete the prefix. This deletes save games stored in the prefix.
       </label>
+      )}
       {(deleteFiles || deletePrefix) && <p className="warn">Deleted files can't be recovered.</p>}
     </Modal>
   );

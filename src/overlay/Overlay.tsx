@@ -13,7 +13,7 @@ type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 type Level = "fps" | "standard" | "full";
 
 interface OverlaySettings {
-  enabled: boolean;
+  guideMenu: boolean;
   showStats: boolean;
   position: Corner;
   level: Level;

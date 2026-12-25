@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, AdblockStatus, BrowserTabs, PROVIDER_LABEL, Rect, Settings, errorText } from "../api";
+import Icon from "../components/Icon";
 
 /**
  * Tab strip + toolbar for the built-in browser. Each tab is a native webview that the
@@ -47,7 +48,7 @@ export default function BrowserPage({ settings, notify }: { settings: Settings; 
           : decodeURIComponent(e.payload.url.split("?")[0].split("/").pop() || "file");
         const via =
           e.payload.handledBy === "browser" ? " (downloading in browser)" : e.payload.handledBy === "aria2" ? "" : ` via ${e.payload.handledBy}`;
-        setStatus({ text: `⤓ ${raw} sent to Downloads${via}` });
+        setStatus({ text: `${raw} sent to Downloads${via}` });
       }),
       listen<string>("browser-error", (e) => setStatus({ text: e.payload, error: true })),
     ];
@@ -69,7 +70,7 @@ export default function BrowserPage({ settings, notify }: { settings: Settings; 
     try {
       const url = await api.browserCurrentUrl();
       const via = await api.debridSend(url);
-      setStatus({ text: `⚡ Sent this page to ${via}` });
+      setStatus({ text: `Sent this page to ${via}` });
     } catch (e) {
       setStatus({ text: errorText(e), error: true });
     }
@@ -104,31 +105,31 @@ export default function BrowserPage({ settings, notify }: { settings: Settings; 
               }}
               aria-label="Close tab"
             >
-              ✕
+              <Icon name="close" />
             </button>
           </div>
         ))}
-        <button className="icon-btn new-tab" title="New tab" onClick={() => api.browserNewTab().catch((e) => notify(errorText(e)))}>
-          +
+        <button className="icon-btn new-tab" title="New tab" aria-label="New tab" onClick={() => api.browserNewTab().catch((e) => notify(errorText(e)))}>
+          <Icon name="plus" />
         </button>
       </div>
 
       <div className="browser-bar">
-        <button className="icon-btn" title="Back" onClick={() => api.browserAction("back")}>
-          ←
+        <button className="icon-btn" title="Back" aria-label="Back" onClick={() => api.browserAction("back")}>
+          <Icon name="back" />
         </button>
-        <button className="icon-btn" title="Forward" onClick={() => api.browserAction("forward")}>
-          →
+        <button className="icon-btn" title="Forward" aria-label="Forward" onClick={() => api.browserAction("forward")}>
+          <Icon name="forward" />
         </button>
         <button
           className="icon-btn"
           title={active?.loading ? "Stop" : "Reload"}
           onClick={() => api.browserAction(active?.loading ? "stop" : "reload")}
         >
-          {active?.loading ? "✕" : "↻"}
+          <Icon name={active?.loading ? "close" : "reload"} />
         </button>
-        <button className="icon-btn" title="Home" onClick={() => go(settings.browserHome)}>
-          ⌂
+        <button className="icon-btn" title="Home" aria-label="Home" onClick={() => go(settings.browserHome)}>
+          <Icon name="home" />
         </button>
         <input
           className="address"
@@ -149,15 +150,15 @@ export default function BrowserPage({ settings, notify }: { settings: Settings; 
           disabled={!adblock?.enabled}
           onClick={() => api.browserToggleTabAdblock().catch((e) => notify(errorText(e)))}
         >
-          🛡
+          <Icon name="shield" />
         </button>}
         {settings.debridProvider && (
-          <button className="icon-btn" title={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} onClick={sendToDebrid}>
-            ⚡
+          <button className="icon-btn" title={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} aria-label={`Send this page's link to ${PROVIDER_LABEL[settings.debridProvider]}`} onClick={sendToDebrid}>
+            <Icon name="bolt" />
           </button>
         )}
-        <button className="icon-btn" title="Browser activity log: what each tab loaded, popups, downloads and blocked ads" onClick={() => api.browserOpenLog().catch((e) => notify(errorText(e)))}>
-          ≡
+        <button className="icon-btn" title="Browser activity log: what each tab loaded, popups, downloads and blocked ads" aria-label="Browser activity log: what each tab loaded, popups, downloads and blocked ads" onClick={() => api.browserOpenLog().catch((e) => notify(errorText(e)))}>
+          <Icon name="menu" />
         </button>
       </div>
       <div className="browser-status">

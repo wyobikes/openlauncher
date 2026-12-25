@@ -70,6 +70,12 @@ export interface SyncStatus {
   deviceId: string;
   deviceName: string;
   port: number;
+  /** This PC's pairing PIN, to be typed into the other PC. */
+  pin: string;
+  /** PCs this PC's PIN was typed into; they wait for their PIN to be typed here. */
+  pinWanted: { deviceId: string; name: string; address: string }[];
+  /** PCs whose PIN was typed here; they wait for this PC's PIN to be typed there. */
+  pinGiven: { deviceId: string; name: string; address: string }[];
   paired: PeerStatus[];
   discovered: { deviceId: string; name: string; address: string; lastSeen: number }[];
   pending: { deviceId: string; name: string; address: string; pairCode: string }[];
@@ -122,13 +128,17 @@ export interface Settings {
   overlay: OverlaySettings;
 }
 
+/** True in the Windows build: its web view says so. Used for wording, never for security. */
+export const IS_WINDOWS = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
 export type OverlayCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type OverlayLevel = "fps" | "standard" | "full";
 
-/** The in-game overlay: Guide-button menu and statistics HUD. */
+/** The in-game overlay: statistics HUD, and the experimental Guide-button menu. */
 export interface OverlaySettings {
-  enabled: boolean;
   showStats: boolean;
+  /** Experimental, off by default: open a menu over the game with the controller's Guide button. */
+  guideMenu: boolean;
   position: OverlayCorner;
   level: OverlayLevel;
   /** Freeze the game while the menu is open, so menu button presses do not reach it. */
@@ -187,6 +197,8 @@ export interface SystemInfo {
   os: "linux" | "windows" | string;
   version: string;
   build: string;
+  /** The developer build's diagnostics server; null in the ordinary build. */
+  devServer: { url: string; command: string; problem: string | null } | null;
   umuAvailable: boolean;
   aria2Available: boolean;
   unrarAvailable: boolean;
@@ -286,8 +298,9 @@ export const api = {
   pushSavesNow: (id: string) => invoke<void>("push_saves_now", { id }),
   openSaveBackups: (id: string) => invoke<void>("open_save_backups", { id }),
   syncStatus: () => invoke<SyncStatus>("sync_status"),
-  syncPair: (deviceId: string, name: string, address?: string) =>
-    invoke<string>("sync_pair", { deviceId, name, address: address ?? null }),
+  /** Type another PC's PIN here. Resolves "paired" when both PINs are exchanged, else "half". */
+  syncPair: (deviceId: string, name: string, address: string | undefined, pin: string) =>
+    invoke<"paired" | "half">("sync_pair", { deviceId, name, address: address ?? null, pin }),
   syncUnpair: (deviceId: string) => invoke<void>("sync_unpair", { deviceId }),
   syncDismiss: (deviceId: string) => invoke<void>("sync_dismiss", { deviceId }),
   syncRequestGame: (deviceId: string, gameId: string) => invoke<void>("sync_request_game", { deviceId, gameId }),

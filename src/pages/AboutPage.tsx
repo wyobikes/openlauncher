@@ -31,7 +31,7 @@ export default function AboutPage({ windows }: { windows: boolean }) {
       </header>
 
       <section className="card">
-        <h3>About Open Launcher</h3>
+        <h2>About Open Launcher</h2>
         <p>This is an experimental launcher with a few main goals:</p>
         <ol className="goals">
           <li>Provide a simple and easy to use game launcher for Linux, without relying on Steam.</li>
@@ -53,7 +53,7 @@ export default function AboutPage({ windows }: { windows: boolean }) {
       </section>
 
       <section className="card">
-        <h3>License</h3>
+        <h2>License</h2>
         <p>
           Open Launcher is free software: you can redistribute it and/or modify it under the terms of the{" "}
           <b>GNU General Public License</b> as published by the Free Software Foundation, either version 3 of the
@@ -66,7 +66,7 @@ export default function AboutPage({ windows }: { windows: boolean }) {
           copy of the license is included with the app.
         </p>
 
-        <h3>Third-party software</h3>
+        <h2>Third-party software</h2>
         <ul className="notices">
           <li>
             <b>Syncthing</b> is bundled, unmodified, to sync saves and copy games between your devices. Syncthing is
@@ -93,8 +93,10 @@ export default function AboutPage({ windows }: { windows: boolean }) {
             </li>
           ) : (
             <li>
-              <b>aria2</b> (download engine), <b>bsdtar</b> (archive extraction) and <b>umu-launcher</b> (running games
-              with Proton) are used from your system's packages.
+              <b>aria2</b> (download engine, GPL-2.0-or-later), <b>7-Zip</b> (archive extraction, LGPL-2.1-or-later
+              with an unRAR restriction) and <b>umu-launcher</b> (running games with Proton, GPL-3.0) are bundled,
+              unmodified. A copy installed on your system is used instead when there is one, and <b>gamescope</b>,
+              which the in-game overlay needs, comes from your system.
             </li>
           )}
           {isElectron() && (
