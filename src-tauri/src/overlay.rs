@@ -8,8 +8,8 @@
 //!   click-through webview (`overlay.html`) floated on top of it. Frame times come from Intel's
 //!   PresentMon, GPU load and memory from Windows' performance counters or NVML, CPU load and RAM
 //!   from the system, temperatures from LibreHardwareMonitor when it is running.
-//! - **Linux**: not wired yet. The plan is gamescope with mangoapp (MangoHud) drawing the HUD and
-//!   the same `overlay.html` shown as a gamescope overlay window.
+//! - **Linux** (`overlay_linux.rs`): the game runs inside gamescope, and the same `overlay.html`
+//!   is shown by a helper as a gamescope overlay window.
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -46,10 +46,12 @@ pub enum Level {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OverlaySettings {
-    /// Watch the controller's Guide button while a game runs, and open the menu when it is pressed.
-    pub enabled: bool,
-    /// Show the statistics as soon as a game starts. The menu can turn them on and off at any time.
+    /// Show the statistics while a game runs.
     pub show_stats: bool,
+    /// Experimental, off unless asked for: watch the controller's Guide button while a game runs
+    /// and open the menu when it is pressed. The menu has to take input away from the game and
+    /// hand it back, which is the fragile part of the overlay; the statistics need none of it.
+    pub guide_menu: bool,
     pub position: Corner,
     pub level: Level,
     /// Freeze the game while the menu is open. Windows hands controller input to every program
@@ -60,8 +62,8 @@ pub struct OverlaySettings {
 impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
-            enabled: true,
             show_stats: false,
+            guide_menu: false,
             position: Corner::TopLeft,
             level: Level::Standard,
             pause_game: true,
@@ -128,9 +130,15 @@ fn current_state(app: &AppHandle) -> Option<OverlayState> {
     })
 }
 
-/// Whether the overlay is turned on in the settings.
-pub fn enabled(app: &AppHandle) -> bool {
-    settings(app).enabled
+/// Whether there is anything for the overlay to do: statistics to show, or the menu to offer.
+pub fn wanted(app: &AppHandle) -> bool {
+    let settings = settings(app);
+    settings.show_stats || settings.guide_menu
+}
+
+/// Whether the Guide button should be watched (the experimental menu is turned on).
+pub fn menu_wanted(app: &AppHandle) -> bool {
+    settings(app).guide_menu
 }
 
 /// Send an event to the overlay webview, wherever it lives: a window of this process on Windows,
@@ -184,7 +192,7 @@ pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
 
 /// Called by the library when a tracked game has started.
 pub fn game_started(app: &AppHandle, game_id: &str, game_name: &str, pid: u32) {
-    if !settings(app).enabled {
+    if !wanted(app) {
         return;
     }
     {
@@ -199,6 +207,8 @@ pub fn game_started(app: &AppHandle, game_id: &str, game_name: &str, pid: u32) {
             menu_open: false,
         });
     }
+    // A new session reports its temperature source afresh, even if it is the same as last time.
+    DIAGNOSTICS.lock().unwrap().take();
     crate::paths::applog(&format!("overlay: starting for {game_name} (pid {pid})"));
     #[cfg(windows)]
     crate::overlay_win::start(app.clone(), game_id.to_string(), pid);
@@ -245,6 +255,9 @@ pub fn shutdown(app: &AppHandle) {
 
 /// The Guide button was pressed: open the menu, or close it if it is open.
 pub fn toggle_menu(app: &AppHandle) {
+    if !menu_wanted(app) {
+        return;
+    }
     let open = {
         let mut session = SESSION.lock().unwrap();
         let Some(s) = session.as_mut() else { return };
@@ -310,6 +323,24 @@ pub fn overlay_set(app: AppHandle, settings: OverlaySettings) -> Result<OverlayS
     crate::overlay_win::settings_changed(&app);
     #[cfg(target_os = "linux")]
     crate::overlay_linux::settings_changed(&app);
+    // The menu was turned off while it was open: close it, so the game gets its input back.
+    if !saved.overlay.guide_menu {
+        overlay_menu(app.clone(), false);
+    }
+    // Windows: statistics turned on from Settings while a game already runs without an overlay.
+    // (On Linux the game has to be started inside gamescope, so that waits for the next launch.)
+    #[cfg(windows)]
+    if wanted(&app) && SESSION.lock().unwrap().is_none() {
+        let running = {
+            let state = app.state::<AppState>();
+            let running = state.running.lock().unwrap();
+            let games = state.library.lock().unwrap();
+            running.iter().next().map(|(id, r)| (id.clone(), games.iter().find(|g| &g.id == id).map(|g| g.name.clone()).unwrap_or_default(), r.pid as u32))
+        };
+        if let Some((id, name, pid)) = running {
+            game_started(&app, &id, &name, pid);
+        }
+    }
     push_state(&app);
     Ok(settings)
 }
@@ -370,4 +401,177 @@ pub async fn overlay_allow_fps() -> Result<String, String> {
     }
     #[cfg(not(windows))]
     Err("Only needed on Windows.".into())
+}
+
+// ---------------------------------------------------------------------------------------------
+// LibreHardwareMonitor's sensor page, and what the overlay last knew
+//
+// Kept here rather than in `overlay_win.rs` so the reading of that page can be tested on any
+// platform, and so the developer build's diagnostics can report on it.
+
+/// One temperature sensor from LibreHardwareMonitor's `data.json`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct TempSensor {
+    /// Such as `/intelcpu/0/temperature/0` or `/gpu-nvidia/0/temperature/0`.
+    pub id: String,
+    pub name: String,
+    pub celsius: f32,
+}
+
+/// CPU temperature sensors worth showing, by the name LibreHardwareMonitor gives them, best first.
+const CPU_SENSORS: [&str; 5] = ["CPU Package", "Core (Tctl/Tdie)", "CPU Die (average)", "Core Max", "CPU Core"];
+
+pub fn preferred_cpu_sensor(name: &str) -> bool {
+    CPU_SENSORS.contains(&name)
+}
+
+/// The number at the front of a value such as "45.0 °C" (or "45,0 °C" in some locales).
+pub fn leading_number(text: &str) -> Option<f32> {
+    let digits: String = text.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-').collect();
+    digits.replace(',', ".").parse().ok()
+}
+
+/// Every temperature sensor in the page, in the order the page lists them. The page is a tree
+/// of nodes `{Text, Value, Type, SensorId, Children}`; sensors carry `Type` and `SensorId`.
+pub fn lhm_temperatures(root: &serde_json::Value) -> Vec<TempSensor> {
+    fn walk(node: &serde_json::Value, found: &mut Vec<TempSensor>) {
+        let text = |key: &str| node.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        if text("Type") == "Temperature" {
+            if let Some(celsius) = leading_number(text("Value")) {
+                found.push(TempSensor { id: text("SensorId").to_string(), name: text("Text").to_string(), celsius });
+            }
+        }
+        for child in node.get("Children").and_then(|c| c.as_array()).into_iter().flatten() {
+            walk(child, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, &mut found);
+    found
+}
+
+/// (CPU °C, GPU °C) out of the sensors: the best-named CPU sensor, else the first one; the
+/// GPU's "GPU Core", else its first one.
+pub fn pick_temperatures(sensors: &[TempSensor]) -> (Option<f32>, Option<f32>) {
+    let cpus: Vec<&TempSensor> = sensors.iter().filter(|s| s.id.contains("cpu")).collect();
+    let gpus: Vec<&TempSensor> = sensors.iter().filter(|s| !s.id.contains("cpu") && s.id.contains("gpu")).collect();
+    let cpu = CPU_SENSORS
+        .iter()
+        .find_map(|wanted| cpus.iter().find(|s| s.name == *wanted))
+        .or(cpus.first())
+        .map(|s| s.celsius);
+    let gpu = gpus.iter().find(|s| s.name == "GPU Core").or(gpus.first()).map(|s| s.celsius);
+    (cpu, gpu)
+}
+
+/// What the statistics thread last knew, for the log and the developer build's diagnostics.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    /// Where temperatures come from right now, or "none".
+    pub temperature_source: String,
+    /// Why there is no temperature source, or why its last reading failed.
+    pub temperature_problem: Option<String>,
+    /// The statistics last sent to the HUD.
+    pub last_stats: Option<Stats>,
+    /// When they were sent (seconds since 1970).
+    pub last_stats_at: Option<u64>,
+}
+
+static DIAGNOSTICS: Mutex<Option<Diagnostics>> = Mutex::new(None);
+
+pub fn diagnostics() -> Diagnostics {
+    DIAGNOSTICS.lock().unwrap().clone().unwrap_or_default()
+}
+
+/// Record the temperature source and what is wrong with it. A problem is written to the log
+/// when it changes, not every second.
+pub fn note_temperature_source(source: &str, problem: Option<String>) {
+    let mut guard = DIAGNOSTICS.lock().unwrap();
+    let diag = guard.get_or_insert_with(Diagnostics::default);
+    if diag.temperature_source != source || diag.temperature_problem != problem {
+        match &problem {
+            Some(why) => crate::paths::applog(&format!("overlay: temperatures from {source}: {why}")),
+            None => crate::paths::applog(&format!("overlay: temperatures from {source}: working")),
+        }
+    }
+    diag.temperature_source = source.to_string();
+    diag.temperature_problem = problem;
+}
+
+pub fn note_stats(stats: &Stats) {
+    let mut guard = DIAGNOSTICS.lock().unwrap();
+    let diag = guard.get_or_insert_with(Diagnostics::default);
+    diag.last_stats = Some(stats.clone());
+    diag.last_stats_at = Some(crate::paths::now_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape of LibreHardwareMonitor's data.json, cut down.
+    fn page() -> serde_json::Value {
+        serde_json::json!({
+            "id": 0, "Text": "Sensor", "Children": [{
+                "id": 1, "Text": "DESKTOP", "Children": [
+                    { "id": 2, "Text": "Intel Core i7-13700K", "Children": [
+                        { "id": 3, "Text": "Load", "Children": [
+                            { "id": 4, "Text": "CPU Total", "Value": "12.0 %", "Type": "Load", "SensorId": "/intelcpu/0/load/0", "Children": [] }
+                        ]},
+                        { "id": 5, "Text": "Temperatures", "Children": [
+                            { "id": 6, "Text": "CPU Core #1", "Value": "51.0 °C", "Type": "Temperature", "SensorId": "/intelcpu/0/temperature/0", "Children": [] },
+                            { "id": 7, "Text": "Core Max", "Value": "63,5 °C", "Type": "Temperature", "SensorId": "/intelcpu/0/temperature/20", "Children": [] },
+                            { "id": 8, "Text": "CPU Package", "Value": "62.0 °C", "Type": "Temperature", "SensorId": "/intelcpu/0/temperature/21", "Children": [] }
+                        ]}
+                    ]},
+                    { "id": 9, "Text": "Radeon RX 7900 XT", "Children": [
+                        { "id": 10, "Text": "Temperatures", "Children": [
+                            { "id": 11, "Text": "GPU Hot Spot", "Value": "71.0 °C", "Type": "Temperature", "SensorId": "/gpu-amd/0/temperature/1", "Children": [] },
+                            { "id": 12, "Text": "GPU Core", "Value": "58.0 °C", "Type": "Temperature", "SensorId": "/gpu-amd/0/temperature/0", "Children": [] }
+                        ]}
+                    ]},
+                    { "id": 13, "Text": "Samsung SSD", "Children": [
+                        { "id": 14, "Text": "Temperature", "Value": "39.0 °C", "Type": "Temperature", "SensorId": "/nvme/0/temperature/0", "Children": [] }
+                    ]}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn the_menu_is_off_unless_asked_for() {
+        let fresh = OverlaySettings::default();
+        assert!(!fresh.guide_menu && !fresh.show_stats);
+        // Settings saved by earlier versions had one switch, "enabled", on by default. It is
+        // gone: an old file must not turn the experimental menu on.
+        let old: OverlaySettings = serde_json::from_str(r#"{"enabled":true,"showStats":true,"position":"top-right","level":"full","pauseGame":true}"#).unwrap();
+        assert!(!old.guide_menu);
+        assert!(old.show_stats);
+        assert_eq!(old.position, Corner::TopRight);
+        let on: OverlaySettings = serde_json::from_str(r#"{"guideMenu":true}"#).unwrap();
+        assert!(on.guide_menu);
+    }
+
+    #[test]
+    fn reads_libre_hardware_monitor_page() {
+        let sensors = lhm_temperatures(&page());
+        assert_eq!(sensors.len(), 6);
+        assert_eq!(sensors[1], TempSensor { id: "/intelcpu/0/temperature/20".into(), name: "Core Max".into(), celsius: 63.5 });
+        // The package sensor wins over the others whatever order the page lists them in; the
+        // drive's temperature is nobody's.
+        assert_eq!(pick_temperatures(&sensors), (Some(62.0), Some(58.0)));
+
+        // Unknown names: the first sensor of each kind.
+        let plain = vec![
+            TempSensor { id: "/amdcpu/0/temperature/3".into(), name: "CCD1".into(), celsius: 44.0 },
+            TempSensor { id: "/gpu-intel-integrated/0/temperature/0".into(), name: "GPU".into(), celsius: 50.0 },
+        ];
+        assert_eq!(pick_temperatures(&plain), (Some(44.0), Some(50.0)));
+
+        // A page with no sensors (the server answers while still starting) gives nothing.
+        assert_eq!(pick_temperatures(&lhm_temperatures(&serde_json::json!({ "Text": "Sensor", "Children": [] }))), (None, None));
+        assert_eq!(leading_number("-3.5 °C"), Some(-3.5));
+        assert_eq!(leading_number("n/a"), None);
+    }
 }

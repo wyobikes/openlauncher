@@ -219,6 +219,15 @@ pub fn sanitize_name(name: &str) -> String {
     }
 }
 
+/// This machine's address on the local network: the one its default route leaves from. Nothing
+/// is sent; connecting a UDP socket only makes the system pick the route.
+#[cfg_attr(not(any(windows, feature = "dev-mcp")), allow(dead_code))]
+pub fn lan_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    socket.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_unspecified())
+}
+
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

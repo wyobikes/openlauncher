@@ -48,6 +48,8 @@ struct Live {
     game_hwnd: AtomicIsize,
     overlay_hwnd: AtomicIsize,
     menu_open: AtomicBool,
+    /// Whether the Guide button is watched (the experimental menu's setting, mirrored).
+    menu_wanted: AtomicBool,
     /// Whether the statistics are wanted on screen (the setting, mirrored for the tracker).
     hud_wanted: AtomicBool,
     shown: AtomicBool,
@@ -75,6 +77,7 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) {
         game_hwnd: AtomicIsize::new(0),
         overlay_hwnd: AtomicIsize::new(0),
         menu_open: AtomicBool::new(false),
+        menu_wanted: AtomicBool::new(crate::overlay::menu_wanted(&app)),
         hud_wanted: AtomicBool::new(crate::overlay::stats_visible(&app)),
         shown: AtomicBool::new(false),
         suspended: AtomicU32::new(0),
@@ -141,6 +144,7 @@ pub fn stop(app: &AppHandle) {
 pub fn settings_changed(app: &AppHandle) {
     if let Some(live) = live() {
         live.hud_wanted.store(crate::overlay::stats_visible(app), Ordering::SeqCst);
+        live.menu_wanted.store(crate::overlay::menu_wanted(app), Ordering::SeqCst);
     }
 }
 
@@ -506,13 +510,15 @@ fn tracker(app: AppHandle, live: Arc<Live>) {
         if want_shown != live.shown.load(Ordering::SeqCst) {
             live.shown.store(want_shown, Ordering::SeqCst);
             if want_shown {
-                let _ = window.show();
                 if overlay != 0 && !live.menu_open.load(Ordering::SeqCst) {
-                    // show() may have activated us; the game should keep the input.
+                    // The statistics must never take the foreground from the game: shown
+                    // without being activated, and transparent to the mouse. (The window's own
+                    // show() activates it, and the foreground then has to be handed back,
+                    // which Windows does not always allow.)
                     set_passthrough(overlay, true);
-                    if let Some(game) = found {
-                        let _ = unsafe { SetForegroundWindow(h(game)) };
-                    }
+                    let _ = unsafe { ShowWindow(h(overlay), SW_SHOWNOACTIVATE) };
+                } else {
+                    let _ = window.show();
                 }
             } else {
                 let _ = window.hide();
@@ -583,6 +589,15 @@ fn input(app: AppHandle, live: Arc<Live>) {
     let get_state_ex = load_xinput_ex();
     let mut pads: [Pad; 4] = Default::default();
     while !live.stop.load(Ordering::SeqCst) {
+        // The menu is an experimental option: unless it is turned on, the controller is not
+        // read at all.
+        if !live.menu_wanted.load(Ordering::SeqCst) {
+            for pad in pads.iter_mut() {
+                *pad = Pad::default();
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
         let now = Instant::now();
         for (index, pad) in pads.iter_mut().enumerate() {
             if !pad.connected && pad.next_check.is_some_and(|t| t > now) {
@@ -909,91 +924,162 @@ fn vram_total() -> Option<u64> {
 /// 0.9.5 and later dropped that, and offer only the "Remote Web Server" (Options menu), a JSON
 /// page on port 8085. Both are tried, the web server first.
 enum HardwareMonitor {
-    Web { client: reqwest::Client, url: String },
+    Web { client: reqwest::Client, url: String, host: String },
     Wmi(wmi::WMIConnection),
 }
 
-/// A CPU temperature sensor worth showing, by the name LibreHardwareMonitor gives it.
-fn preferred_cpu_sensor(name: &str) -> bool {
-    ["CPU Package", "Core (Tctl/Tdie)", "CPU Die (average)", "Core Max", "CPU Core"].contains(&name)
+/// The local IPv4 addresses on which some program listens on a TCP port, from Windows' own
+/// table of connections. 0.0.0.0 stands for every address.
+pub fn listening_addresses(port: u16) -> Vec<std::net::Ipv4Addr> {
+    use windows::Win32::NetworkManagement::IpHelper::{GetTcpTable, MIB_TCPROW_LH, MIB_TCPTABLE, MIB_TCP_STATE_LISTEN};
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    let mut found = Vec::new();
+    unsafe {
+        // Ask for the size, then for the table; it can grow in between, so try a few times.
+        let mut size = 0u32;
+        let mut buffer: Vec<u32> = Vec::new();
+        for _ in 0..4 {
+            let table = if buffer.is_empty() { None } else { Some(buffer.as_mut_ptr() as *mut MIB_TCPTABLE) };
+            let result = GetTcpTable(table, &mut size, false);
+            if result == 0 && !buffer.is_empty() {
+                let table = buffer.as_ptr() as *const MIB_TCPTABLE;
+                let rows = std::ptr::addr_of!((*table).table) as *const MIB_TCPROW_LH;
+                // Never past the buffer, whatever the count says.
+                let room = (buffer.len() * 4).saturating_sub(std::mem::size_of::<u32>()) / std::mem::size_of::<MIB_TCPROW_LH>();
+                for i in 0..((*table).dwNumEntries as usize).min(room) {
+                    let row = &*rows.add(i);
+                    // Addresses and ports are kept in network byte order.
+                    let row_port = u16::from_be((row.dwLocalPort & 0xffff) as u16);
+                    if row.Anonymous.dwState == MIB_TCP_STATE_LISTEN.0 as u32 && row_port == port {
+                        let address = std::net::Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes());
+                        if !found.contains(&address) {
+                            found.push(address);
+                        }
+                    }
+                }
+                break;
+            }
+            if result != ERROR_INSUFFICIENT_BUFFER && result != 0 {
+                break;
+            }
+            buffer = vec![0u32; size as usize / 4 + 64];
+            size = (buffer.len() * 4) as u32;
+        }
+    }
+    found
 }
 
-/// The number at the front of a value such as "45.0 °C" (or "45,0 °C" in some locales).
-fn leading_number(text: &str) -> Option<f32> {
-    let digits: String = text.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-').collect();
-    digits.replace(',', ".").parse().ok()
+/// Where to ask for LibreHardwareMonitor's sensor page. Its web server listens on the one
+/// address chosen in its settings, which may be any of the machine's (a VPN adapter's, for
+/// one), and then answers nowhere else, 127.0.0.1 included. So: the addresses Windows says the
+/// port is listened on, then the usual names.
+pub fn monitor_hosts(port: u16) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    let mut add = |host: String| {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    };
+    for address in listening_addresses(port) {
+        add(if address.is_unspecified() { "127.0.0.1".to_string() } else { address.to_string() });
+    }
+    add("127.0.0.1".to_string());
+    add("localhost".to_string());
+    if let Some(ip) = crate::paths::lan_address() {
+        add(ip.to_string());
+    }
+    hosts
+}
+
+use crate::overlay::preferred_cpu_sensor;
+
+/// An error with its causes, which is where reqwest keeps the useful part ("connection refused").
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 impl HardwareMonitor {
-    fn connect() -> Option<Self> {
-        let url = "http://127.0.0.1:8085/data.json".to_string();
-        let web = tauri::async_runtime::block_on(async {
+    /// The source, or why there is none.
+    fn connect() -> Result<Self, String> {
+        // Every candidate address at once, so a missing server costs one time limit, not one each.
+        let hosts = monitor_hosts(8085);
+        let answers = tauri::async_runtime::block_on(async {
             // Straight to this machine: a system-wide proxy must not get in the way.
-            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().ok()?;
-            let ok = client.get(&url).send().await.is_ok_and(|r| r.status().is_success());
-            ok.then_some(client)
+            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().map_err(|e| error_chain(&e))?;
+            let attempts = hosts.iter().map(|host| {
+                let client = client.clone();
+                async move {
+                    let url = format!("http://{host}:8085/data.json");
+                    let response = client.get(&url).send().await.map_err(|e| error_chain(&e))?;
+                    if response.status().is_success() {
+                        Ok(url)
+                    } else {
+                        Err(format!("it answered HTTP {}", response.status()))
+                    }
+                }
+            });
+            let results = futures_util::future::join_all(attempts).await;
+            Ok::<_, String>((client, results))
         });
-        if let Some(client) = web {
-            return Some(Self::Web { client, url });
-        }
+        let web_problem = match answers {
+            Err(why) => why,
+            Ok((client, results)) => {
+                let mut problems = Vec::new();
+                for (host, result) in hosts.iter().zip(results) {
+                    match result {
+                        Ok(url) => return Ok(Self::Web { client, url, host: host.clone() }),
+                        Err(why) => problems.push(format!("{host}: {why}")),
+                    }
+                }
+                problems.join("; ")
+            }
+        };
         for namespace in ["root\\LibreHardwareMonitor", "root\\OpenHardwareMonitor"] {
             if let Ok(connection) = wmi::WMIConnection::with_namespace_path(namespace) {
-                return Some(Self::Wmi(connection));
+                return Ok(Self::Wmi(connection));
             }
         }
-        None
+        Err(format!("LibreHardwareMonitor's web server on port 8085 did not answer ({web_problem}), and it does not publish over WMI either"))
     }
 
-    fn describe(&self) -> &'static str {
+    fn describe(&self) -> String {
         match self {
-            Self::Web { .. } => "LibreHardwareMonitor (its web server on port 8085)",
-            Self::Wmi(_) => "LibreHardwareMonitor (WMI)",
+            Self::Web { host, .. } => format!("LibreHardwareMonitor (its web server at {host}, port 8085)"),
+            Self::Wmi(_) => "LibreHardwareMonitor (WMI)".to_string(),
         }
     }
 
-    /// (CPU °C, GPU °C).
-    fn read(&self) -> (Option<f32>, Option<f32>) {
+    /// (CPU °C, GPU °C), or why there is no reading.
+    fn read(&self) -> Result<(Option<f32>, Option<f32>), String> {
         match self {
-            Self::Web { client, url } => self.read_web(client, url),
-            Self::Wmi(connection) => Self::read_wmi(connection),
+            Self::Web { client, url, .. } => Self::read_web(client, url),
+            Self::Wmi(connection) => match Self::read_wmi(connection) {
+                (None, None) => Err("its WMI namespace is there but holds no temperature sensors (0.9.5 and later publish only through the Remote Web Server)".into()),
+                temps => Ok(temps),
+            },
         }
     }
 
-    fn read_web(&self, client: &reqwest::Client, url: &str) -> (Option<f32>, Option<f32>) {
-        let fetched = tauri::async_runtime::block_on(async { client.get(url).send().await?.json::<serde_json::Value>().await });
-        let Ok(root) = fetched else { return (None, None) };
-        // Every node: {Text, Value, Type, SensorId, Children}. Sensors carry Type and SensorId,
-        // such as "/intelcpu/0/temperature/0" or "/gpu-nvidia/0/temperature/0".
-        let mut cpu = None;
-        let mut cpu_fallback = None;
-        let mut gpu = None;
-        let mut gpu_fallback = None;
-        let mut stack = vec![&root];
-        while let Some(node) = stack.pop() {
-            if let Some(children) = node.get("Children").and_then(|c| c.as_array()) {
-                stack.extend(children.iter());
+    fn read_web(client: &reqwest::Client, url: &str) -> Result<(Option<f32>, Option<f32>), String> {
+        let root = tauri::async_runtime::block_on(async {
+            let response = client.get(url).send().await.map_err(|e| error_chain(&e))?;
+            if !response.status().is_success() {
+                return Err(format!("it answered HTTP {}", response.status()));
             }
-            if node.get("Type").and_then(|t| t.as_str()) != Some("Temperature") {
-                continue;
-            }
-            let id = node.get("SensorId").and_then(|v| v.as_str()).unwrap_or("");
-            let name = node.get("Text").and_then(|v| v.as_str()).unwrap_or("");
-            let Some(value) = node.get("Value").and_then(|v| v.as_str()).and_then(leading_number) else { continue };
-            if id.contains("cpu") {
-                if preferred_cpu_sensor(name) {
-                    cpu.get_or_insert(value);
-                } else {
-                    cpu_fallback.get_or_insert(value);
-                }
-            } else if id.contains("gpu") {
-                if name == "GPU Core" {
-                    gpu.get_or_insert(value);
-                } else {
-                    gpu_fallback.get_or_insert(value);
-                }
-            }
+            response.json::<serde_json::Value>().await.map_err(|e| format!("its answer is not JSON ({})", error_chain(&e)))
+        })?;
+        let sensors = crate::overlay::lhm_temperatures(&root);
+        match crate::overlay::pick_temperatures(&sensors) {
+            (None, None) => Err(format!("its page lists {} temperature sensors, none for a CPU or GPU", sensors.len())),
+            temps => Ok(temps),
         }
-        (cpu.or(cpu_fallback), gpu.or(gpu_fallback))
     }
 
     fn read_wmi(connection: &wmi::WMIConnection) -> (Option<f32>, Option<f32>) {
@@ -1032,6 +1118,61 @@ impl HardwareMonitor {
     }
 }
 
+/// What the temperature thread last read, for the statistics thread.
+#[derive(Default, Clone)]
+struct Temperatures {
+    /// Where they come from, when there is a source.
+    source: Option<String>,
+    cpu: Option<f32>,
+    gpu: Option<f32>,
+}
+
+/// Find LibreHardwareMonitor and read it once a second. It may be started after the game, or
+/// answer too slowly while the game loads: it is looked for again every few seconds, and
+/// dropped after a run of failed reads.
+fn read_temperatures(live: Arc<Live>, shared: Arc<Mutex<Temperatures>>) {
+    const RETRY: Duration = Duration::from_secs(8);
+    let mut monitor: Option<HardwareMonitor> = None;
+    let mut retry_at = Instant::now();
+    let mut misses = 0u32;
+    while !live.stop.load(Ordering::SeqCst) {
+        if monitor.is_none() && Instant::now() >= retry_at {
+            retry_at = Instant::now() + RETRY;
+            misses = 0;
+            match HardwareMonitor::connect() {
+                Ok(found) => {
+                    crate::overlay::note_temperature_source(&found.describe(), None);
+                    shared.lock().unwrap().source = Some(found.describe());
+                    monitor = Some(found);
+                }
+                Err(why) => crate::overlay::note_temperature_source("none", Some(why)),
+            }
+        }
+        if let Some(m) = &monitor {
+            match m.read() {
+                Ok((cpu, gpu)) => {
+                    misses = 0;
+                    crate::overlay::note_temperature_source(&m.describe(), None);
+                    let mut shared = shared.lock().unwrap();
+                    (shared.cpu, shared.gpu) = (cpu, gpu);
+                }
+                Err(why) => {
+                    // One slow answer keeps the last reading on screen; a run of them means the
+                    // source is gone, and it is looked for afresh.
+                    misses += 1;
+                    crate::overlay::note_temperature_source(&m.describe(), Some(why));
+                    if misses >= 5 {
+                        monitor = None;
+                        retry_at = Instant::now() + RETRY;
+                        *shared.lock().unwrap() = Temperatures::default();
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+}
+
 fn stats(app: AppHandle, live: Arc<Live>) {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
     let mut system = System::new_with_specifics(
@@ -1041,29 +1182,25 @@ fn stats(app: AppHandle, live: Arc<Live>) {
     let pdh = Pdh::open();
     let nvml = Nvml::load();
     let total_vram = vram_total();
-    // Temperatures are a nicety: if their reader fails in any way, the rest of the HUD carries on.
-    let connect = || {
-        std::panic::catch_unwind(HardwareMonitor::connect).unwrap_or_else(|_| {
-            crate::paths::applog("overlay: the temperature reader panicked while connecting; going on without it");
-            None
-        })
-    };
-    let mut monitor = connect();
-    // LibreHardwareMonitor may be started after the game, or answer too slowly while the game
-    // loads: it is looked for again every few seconds, and dropped after a run of failed reads.
-    const MONITOR_RETRY: Duration = Duration::from_secs(8);
-    let mut monitor_retry = Instant::now() + MONITOR_RETRY;
-    let mut monitor_misses = 0u32;
-    let mut last_temps: (Option<f32>, Option<f32>) = (None, None);
+    // Temperatures are a nicety, read on a thread of their own: whatever their source does
+    // (answers slowly, goes away, is started later), the rest of the HUD carries on.
+    let temperatures = Arc::new(Mutex::new(Temperatures::default()));
+    {
+        let (live, shared) = (live.clone(), temperatures.clone());
+        let _ = std::thread::Builder::new().name("overlay-temps".into()).spawn(move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_temperatures(live, shared))).is_err() {
+                crate::overlay::note_temperature_source("none", Some("the temperature reader stopped after a panic".into()));
+            }
+        });
+    }
     let frames = Arc::new(Mutex::new(Frames::default()));
     let mut presentmon = start_presentmon(frames.clone(), live.clone());
     let mut last = Stats::default();
     crate::paths::applog(&format!(
-        "overlay: stats sources: nvml={} pdh={} vram_total={:?} monitor={} presentmon={}",
+        "overlay: stats sources: nvml={} pdh={} vram_total={:?} presentmon={} (temperatures are looked for separately)",
         nvml.is_some(),
         pdh.is_some(),
         total_vram,
-        monitor.as_ref().map(|m| m.describe()).unwrap_or("none"),
         presentmon.is_some()
     ));
 
@@ -1079,18 +1216,11 @@ fn stats(app: AppHandle, live: Arc<Live>) {
         if live.stop.load(Ordering::SeqCst) {
             break;
         }
-        if monitor.is_none() && Instant::now() >= monitor_retry {
-            monitor = connect();
-            monitor_retry = Instant::now() + MONITOR_RETRY;
-            monitor_misses = 0;
-            if let Some(m) = &monitor {
-                crate::paths::applog(&format!("overlay: temperature source found: {}", m.describe()));
-            }
-        }
+        let temps = temperatures.lock().unwrap().clone();
         let mut notes = vec![
             gpu_note.to_string(),
-            match &monitor {
-                Some(m) => format!("CPU temperature (and GPU temperature on AMD and Intel): {}.", m.describe()),
+            match &temps.source {
+                Some(source) => format!("CPU temperature (and GPU temperature on AMD and Intel): {source}."),
                 None => "CPU temperature: none. Windows cannot read it without a driver. Run LibreHardwareMonitor with Options > Remote Web Server turned on (port 8085) and it is picked up within a few seconds, along with AMD and Intel GPU temperatures.".to_string(),
             },
             system_note.to_string(),
@@ -1120,25 +1250,8 @@ fn stats(app: AppHandle, live: Arc<Live>) {
                 stats.vram_used = stats.vram_used.or(memory);
             }
         }
-        if let Some(m) = &monitor {
-            let temps = m.read();
-            if temps == (None, None) {
-                // One slow answer keeps the last reading on screen; a run of them means the
-                // source is gone, and it is looked for afresh.
-                monitor_misses += 1;
-                if monitor_misses >= 5 {
-                    crate::paths::applog(&format!("overlay: no temperatures from {} for {monitor_misses} readings; looking for it again", m.describe()));
-                    monitor = None;
-                    monitor_retry = Instant::now() + MONITOR_RETRY;
-                    last_temps = (None, None);
-                }
-            } else {
-                monitor_misses = 0;
-                last_temps = temps;
-            }
-            stats.cpu_temp = last_temps.0;
-            stats.gpu_temp = stats.gpu_temp.or(last_temps.1);
-        }
+        stats.cpu_temp = temps.cpu;
+        stats.gpu_temp = stats.gpu_temp.or(temps.gpu);
         {
             let pids = live.pids.lock().unwrap();
             let mut f = frames.lock().unwrap();
@@ -1162,6 +1275,7 @@ fn stats(app: AppHandle, live: Arc<Live>) {
                 }
             }
         }
+        crate::overlay::note_stats(&stats);
         if stats != last {
             crate::overlay::emit_overlay(&app, "overlay-stats", &stats);
             last = stats;

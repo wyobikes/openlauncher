@@ -143,6 +143,9 @@ pub struct SystemInfo {
     version: String,
     /// Commit and build time, to tell builds of one version apart.
     build: String,
+    /// The developer build's diagnostics server: its address, the command that connects to it,
+    /// and what is wrong with it if anything. Null in the ordinary build.
+    dev_server: Option<serde_json::Value>,
     umu_available: bool,
     aria2_available: bool,
     unrar_available: bool,
@@ -161,6 +164,10 @@ pub fn system_info(state: State<'_, AppState>) -> SystemInfo {
         os: std::env::consts::OS.to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         build: env!("OPEN_LAUNCHER_BUILD").to_string(),
+        #[cfg(feature = "dev-mcp")]
+        dev_server: serde_json::to_value(crate::devmcp::info()).ok(),
+        #[cfg(not(feature = "dev-mcp"))]
+        dev_server: None,
         umu_available: paths::which_prefer_system("umu-run").is_some(),
         aria2_available: state.aria2.is_some(),
         unrar_available: paths::which("unrar").is_some(),

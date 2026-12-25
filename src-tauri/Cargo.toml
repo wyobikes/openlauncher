@@ -18,7 +18,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# The developer build: adds a read-only diagnostics server (see src/devmcp.rs).
+dev-mcp = ["dep:tiny_http"]
+
 [dependencies]
+tiny_http = { version = "0.12", optional = true }
 tauri = { version = "2", features = ["unstable", "protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -63,6 +68,8 @@ windows = { version = "0.62", features = [
     # In-game overlay: controller polling, window tracking, GPU counters, and the NVML loader.
     "Win32_UI_Input_XboxController", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Performance",
     "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+    # Finding the address LibreHardwareMonitor's web server listens on.
+    "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock",
 ] }
 # CPU load and memory for the in-game overlay.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

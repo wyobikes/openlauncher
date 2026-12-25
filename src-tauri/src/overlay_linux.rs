@@ -39,6 +39,8 @@ fn socket_path() -> PathBuf {
 struct Live {
     stop: AtomicBool,
     menu_open: AtomicBool,
+    /// Whether the Guide button is watched (the experimental menu's setting, mirrored).
+    menu_wanted: AtomicBool,
     gamescope_pid: u32,
     /// The game's own process, once the helper has told us.
     game_pid: AtomicU32,
@@ -57,7 +59,7 @@ fn live() -> Option<Arc<Live>> {
 /// The command prefix that runs a game inside gamescope with the overlay helper, or None when
 /// the overlay is off or gamescope is not installed (the game then runs as before).
 pub fn launch_wrapper(app: &AppHandle) -> Option<Vec<String>> {
-    if !crate::overlay::enabled(app) {
+    if !crate::overlay::wanted(app) {
         return None;
     }
     let Some(gamescope) = paths::which("gamescope") else {
@@ -120,6 +122,7 @@ pub fn start(app: AppHandle, _game_id: String, pid: u32) -> bool {
     let live = Arc::new(Live {
         stop: AtomicBool::new(false),
         menu_open: AtomicBool::new(false),
+        menu_wanted: AtomicBool::new(crate::overlay::menu_wanted(&app)),
         gamescope_pid: pid,
         game_pid: AtomicU32::new(0),
         to_helper: Mutex::new(None),
@@ -148,7 +151,11 @@ pub fn stop(_app: &AppHandle) {
     let _ = std::fs::remove_file(socket_path());
 }
 
-pub fn settings_changed(_app: &AppHandle) {}
+pub fn settings_changed(app: &AppHandle) {
+    if let Some(live) = live() {
+        live.menu_wanted.store(crate::overlay::menu_wanted(app), Ordering::SeqCst);
+    }
+}
 
 pub fn set_menu_open(_app: &AppHandle, open: bool) {
     if let Some(live) = live() {
@@ -316,6 +323,14 @@ fn input(app: AppHandle, live: Arc<Live>) {
     let mut last_scan = Instant::now() - Duration::from_secs(10);
     let mut was_open = false;
     while !live.stop.load(Ordering::SeqCst) {
+        // The menu is an experimental option: unless it is turned on, the controller is not
+        // opened at all (dropping a device also lets go of any hold on it).
+        if !live.menu_wanted.load(Ordering::SeqCst) {
+            pads.clear();
+            was_open = false;
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
         if last_scan.elapsed() > Duration::from_secs(2) {
             for (path, device) in find_pads(&pads) {
                 pads.insert(path, Pad { device, grabbed: false, held: None, stick: (0, 0), hat: (0, 0) });
@@ -892,6 +907,7 @@ fn stats(_app: AppHandle, live: Arc<Live>) {
                 stats.fps_note = Some("No frames seen from gamescope yet.".into());
             }
         }
+        crate::overlay::note_stats(&stats);
         if stats != last {
             send_event("overlay-stats", serde_json::to_value(&stats).unwrap_or(Value::Null));
             last = stats;

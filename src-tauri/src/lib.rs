@@ -6,6 +6,8 @@ mod browser;
 mod chromium;
 mod companion;
 mod debrid;
+#[cfg(feature = "dev-mcp")]
+mod devmcp;
 mod downloads;
 mod extract;
 mod library;
@@ -132,6 +134,8 @@ pub fn run() {
                 tauri::async_runtime::spawn(companion::start(app.handle().clone()));
             }
             library::settle_prefixes(&app.state::<AppState>());
+            #[cfg(feature = "dev-mcp")]
+            devmcp::start(app.handle().clone());
 
             downloads::start(app.handle().clone());
             // Ad blocking is uBlock Origin Lite inside the bundled Chromium now; the old
