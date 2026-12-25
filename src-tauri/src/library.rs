@@ -885,8 +885,11 @@ async fn launch(
     };
     #[cfg(windows)]
     let (mut cmd, shown, runner_line, proton_dir) = {
-        let _ = &settings;
-        let (mut cmd, shown) = build_command_windows(&exe, &options);
+        // Windows has no launch options in its interface, so none are applied: options stored
+        // for a game (by an earlier version, or by the same library used from Linux) must not
+        // act where they cannot be seen or changed.
+        let _ = (&settings, &options);
+        let (mut cmd, shown) = build_command_windows(&exe, "");
         // New process group so Stop can end the game and anything it started.
         cmd.creation_flags(0x0000_0200);
         (cmd, shown, "runner: native Windows".to_string(), PathBuf::new())
