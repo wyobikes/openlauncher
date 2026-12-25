@@ -362,6 +362,9 @@ impl Runtime {
     async fn delete(&self, path: &str) -> Result<Value, String> {
         self.send(self.http.delete(format!("{}{path}", self.api))).await
     }
+    async fn post(&self, path: &str) -> Result<Value, String> {
+        self.send(self.http.post(format!("{}{path}", self.api))).await
+    }
 
     async fn paired(&self) -> Result<Vec<Value>, String> {
         let devices = self.get("/rest/config/devices").await?;
@@ -959,6 +962,41 @@ fn runtime(state: &AppState) -> Option<Arc<Runtime>> {
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
+
+/// Saves were just copied into the shared folder: have Syncthing look now, so the other PCs
+/// get them in a second or two instead of after its ten-second watcher delay.
+pub async fn scan_saves(state: &AppState) {
+    if let Some(rt) = runtime(state) {
+        let _ = rt.post("/rest/db/scan?folder=tl-saves").await;
+    }
+}
+
+/// Before a game starts: give saves another PC is sending the time to arrive. With a paired
+/// PC connected this waits two seconds at least (its announcement of new saves may be on the
+/// way) and up to `limit` while files are coming in. Returns what it waited for, for the log.
+pub async fn settle_saves(state: &AppState, limit: std::time::Duration) -> Option<String> {
+    let rt = runtime(state)?;
+    let connections = rt.get("/rest/system/connections").await.ok()?;
+    let connected = connections["connections"].as_object()?.values().any(|c| c["connected"].as_bool().unwrap_or(false));
+    if !connected {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let mut waited_for_files = false;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let status = rt.get("/rest/db/status?folder=tl-saves").await.unwrap_or(Value::Null);
+        let incoming = status["needFiles"].as_u64().unwrap_or(0) > 0 || matches!(status["state"].as_str(), Some("syncing" | "sync-preparing" | "sync-waiting"));
+        waited_for_files |= incoming;
+        let elapsed = started.elapsed();
+        if elapsed >= limit {
+            return Some(format!("waited {} s for saves from another PC; they are still arriving", limit.as_secs()));
+        }
+        if !incoming && elapsed >= std::time::Duration::from_secs(2) {
+            return waited_for_files.then(|| format!("waited {:.0} s for saves arriving from another PC", elapsed.as_secs_f32().ceil()));
+        }
+    }
+}
 
 /// Start or stop sync to match settings. Called at startup and when settings change.
 pub async fn apply_settings(app: &AppHandle) -> Result<(), String> {

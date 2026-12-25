@@ -539,13 +539,41 @@ fn device() -> (String, String) {
     crate::sync::my_identity()
 }
 
-/// After a game exits: copy its saves into the shared folder.
-pub fn push(state: &AppState, id: &str) -> Result<(), String> {
+/// Whether the shared folder holds saves from another machine that this one has not taken in.
+/// Decided by who wrote them and whether that write is the one we last synced with, not by
+/// comparing the two machines' clocks, which need not agree.
+fn unseen(meta: &SaveMeta, my_id: &str, last_synced: u64) -> bool {
+    meta.updated != 0 && meta.device_id != my_id && meta.updated != last_synced
+}
+
+/// After a game exits: copy its saves into the shared folder. Returns a note for the console
+/// when another machine's saves were there unloaded (they are kept as a backup first).
+pub fn push(state: &AppState, id: &str) -> Result<Option<String>, String> {
     let game = library::find_game(state, id)?;
     if !game.sync_saves || game.save_paths.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let shared = sync_saves_dir().join(sync_key(&game));
+    // Saves from another machine arrived after this session started (or too late to load):
+    // this session's saves are about to replace them in the shared folder, so set them aside.
+    let mut note = None;
+    let before: SaveMeta = crate::store::load(&shared.join("meta.json"));
+    let (my_id, _) = device();
+    if unseen(&before, &my_id, game.saves_synced_at.unwrap_or(0)) {
+        let kept = backups_dir().join(sync_key(&game)).join(format!("{}-not-loaded-from-{}", paths::now_secs(), paths::sanitize_name(&before.device_name)));
+        for token in &before.paths {
+            let from = shared.join(token_dir(token));
+            if from.exists() {
+                mirror(&from, &kept.join(token_dir(token))).map_err(|e| format!("Setting aside saves from {}: {e}", before.device_name))?;
+            }
+        }
+        note = Some(format!(
+            "Saves from {} arrived while this game was running and were not loaded. This session's saves are the ones now shared; {}'s are kept in {}.",
+            before.device_name,
+            before.device_name,
+            kept.display()
+        ));
+    }
     for token in &game.save_paths {
         let Some(src) = resolve(&game, token) else { continue };
         if src.exists() {
@@ -556,7 +584,7 @@ pub fn push(state: &AppState, id: &str) -> Result<(), String> {
     let meta = SaveMeta { updated: paths::now_secs(), device_id, device_name, paths: game.save_paths.clone() };
     crate::store::save(&shared.join("meta.json"), &meta)?;
     set_synced(state, id, meta.updated);
-    Ok(())
+    Ok(note)
 }
 
 fn set_synced(state: &AppState, id: &str, at: u64) {
@@ -576,7 +604,7 @@ pub fn pull(state: &AppState, id: &str) -> Result<Option<String>, String> {
     let meta: SaveMeta = crate::store::load(&shared.join("meta.json"));
     let (my_id, _) = device();
     let last = game.saves_synced_at.unwrap_or(0);
-    if meta.updated == 0 || meta.updated <= last || meta.device_id == my_id {
+    if !unseen(&meta, &my_id, last) {
         return Ok(None);
     }
     // Local saves changed since the last sync too? Then both sides played: keep the newer
@@ -636,6 +664,21 @@ pub fn push_saves_now(app: AppHandle, id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unseen_saves_are_judged_by_writer_not_by_clock() {
+        let meta = |updated: u64, device: &str| SaveMeta { updated, device_id: device.into(), device_name: device.into(), paths: vec![] };
+        // Nothing shared yet, or our own last write: nothing to load.
+        assert!(!unseen(&meta(0, "B"), "A", 0));
+        assert!(!unseen(&meta(500, "A"), "A", 500));
+        assert!(!unseen(&meta(900, "A"), "A", 500));
+        // Another machine wrote after our last sync.
+        assert!(unseen(&meta(900, "B"), "A", 500));
+        // The other machine's clock is behind ours: its write is still new to us.
+        assert!(unseen(&meta(300, "B"), "A", 500));
+        // Once loaded, the same write is not loaded again.
+        assert!(!unseen(&meta(300, "B"), "A", 300));
+    }
 
     #[test]
     fn maps_manifest_paths() {

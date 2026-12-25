@@ -110,7 +110,7 @@ export default function SavesPanel({
 
       <div className="actions">
         <button className="primary" disabled={!dirty} onClick={save}>
-          Save
+          Save selections
         </button>
         <button disabled={!game.syncSaves} onClick={() => run(() => api.pushSavesNow(game.id))}>
           Copy saves to sync folder now

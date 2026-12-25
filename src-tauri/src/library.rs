@@ -907,10 +907,16 @@ async fn launch(
     let mut save_note = String::new();
     let mut before_snapshot = None;
     if track {
+        // Saves another PC just pushed take a moment to arrive; loading has to wait for them.
+        if game.sync_saves && !game.save_paths.is_empty() {
+            if let Some(waited) = crate::sync::settle_saves(&state, std::time::Duration::from_secs(15)).await {
+                save_note.push_str(&format!("[open-launcher] {waited}\n"));
+            }
+        }
         match crate::saves::pull(&state, id) {
-            Ok(Some(msg)) => save_note = format!("[open-launcher] {msg}\n"),
+            Ok(Some(msg)) => save_note.push_str(&format!("[open-launcher] {msg}\n")),
             Ok(None) => {}
-            Err(e) => save_note = format!("[open-launcher] save sync: {e}\n"),
+            Err(e) => save_note.push_str(&format!("[open-launcher] save sync: {e}\n")),
         }
         if game.save_paths.is_empty() {
             let g = game.clone();
@@ -1020,10 +1026,15 @@ async fn launch(
                 .await;
             }
             match crate::saves::push(&state, &id) {
-                Ok(()) if find_game(&state, &id).is_ok_and(|g| g.sync_saves) => {
-                    line.push_str("[open-launcher] saves copied to the sync folder\n")
+                Ok(note) if find_game(&state, &id).is_ok_and(|g| g.sync_saves) => {
+                    line.push_str("[open-launcher] saves copied to the sync folder\n");
+                    if let Some(note) = note {
+                        line.push_str(&format!("[open-launcher] {note}\n"));
+                    }
+                    // Send them on now instead of after Syncthing's watcher delay.
+                    crate::sync::scan_saves(&state).await;
                 }
-                Ok(()) => {}
+                Ok(_) => {}
                 Err(e) => line.push_str(&format!("[open-launcher] save sync: {e}\n")),
             }
         }
