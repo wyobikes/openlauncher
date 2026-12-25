@@ -189,7 +189,7 @@ async fn dispatch(app: &AppHandle, cmd: &str, a: &Value) -> Result<Value, String
         "open_save_backups" => ok(saves::open_save_backups(app.clone(), arg(a, "id")?)?),
         // sync
         "sync_status" => ok(sync::sync_status(app.clone()).await?),
-        "sync_pair" => ok(sync::sync_pair(app.clone(), arg(a, "deviceId")?, arg(a, "name")?, arg(a, "address")?).await?),
+        "sync_pair" => ok(sync::sync_pair(app.clone(), arg(a, "deviceId")?, arg(a, "name")?, arg(a, "address")?, arg(a, "pin")?).await?),
         "sync_unpair" => ok(sync::sync_unpair(app.clone(), arg(a, "deviceId")?).await?),
         "sync_dismiss" => ok(sync::sync_dismiss(app.clone(), arg(a, "deviceId")?).await?),
         "sync_request_game" => ok(sync::sync_request_game(app.clone(), arg(a, "deviceId")?, arg(a, "gameId")?).await?),

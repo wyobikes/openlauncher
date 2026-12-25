@@ -7,8 +7,8 @@
 //!   traversal are off, and paired devices may only connect from private address ranges.
 //! - The launcher announces itself with a small UDP broadcast on the same port number, so
 //!   launchers on the network find each other (and don't see ordinary Syncthing installs).
-//! - Finding isn't trusting: pairing needs a click on one machine and an accept on the
-//!   other, and both show the same pairing code.
+//! - Finding isn't trusting: each machine shows a PIN, and two machines pair only after each
+//!   has had the other's PIN typed into it (see "PIN pairing" below).
 //!
 //! Shared folders between paired machines:
 //! - `tl-saves`: game saves (see saves.rs), send-receive, with Syncthing keeping old versions.
@@ -74,6 +74,102 @@ pub fn pair_code(a: &str, b: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// PIN pairing
+// ---------------------------------------------------------------------------
+//
+// Every machine shows a six-digit PIN on its Devices page. To pair A and B, A's PIN is typed
+// into B and B's PIN into A, in either order. Neither machine trusts the other until both
+// have happened: seeing a machine on the network, or knowing its PIN, is not enough.
+//
+// Typing A's PIN into B sends A a proof: a hash over the PIN, both device IDs and a one-time
+// number. A, which knows its own PIN, checks it and answers yes or no. The PIN itself never
+// travels, a PIN is used up by one correct proof, and five wrong ones replace it.
+//
+// What this is for: keeping machines on a shared network (flatmates, a dorm, guests) from
+// being paired by accident or without someone at the keyboard of each. It is not armour
+// against an attacker who can intercept and rewrite traffic on your network.
+
+/// How long one half of a pairing waits for the other half.
+const PAIR_WINDOW_SECS: u64 = 15 * 60;
+const PIN_TRIES: u32 = 5;
+
+fn new_pin() -> String {
+    let n = uuid::Uuid::new_v4().as_u128() % 1_000_000;
+    format!("{n:06}")
+}
+
+/// Digits only, so "123 456" and "123-456" are the PIN 123456.
+pub fn clean_pin(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_digit()).collect()
+}
+
+/// Proof that the sender knows `pin`, the PIN of machine `to`.
+fn pin_proof(pin: &str, to: &str, from: &str, nonce: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(format!("open-launcher-pair|{pin}|{to}|{from}|{nonce}").as_bytes()))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PairPeer {
+    name: String,
+    address: String,
+    at: u64,
+}
+
+/// This machine's PIN and the half-finished pairings.
+struct Pairing {
+    pin: String,
+    wrong: u32,
+    /// Machines that have proved they know our PIN (it was typed into them).
+    incoming: HashMap<String, PairPeer>,
+    /// Machines whose PIN was typed into us, and which confirmed it.
+    outgoing: HashMap<String, PairPeer>,
+}
+
+impl Pairing {
+    fn new() -> Self {
+        Self { pin: new_pin(), wrong: 0, incoming: HashMap::new(), outgoing: HashMap::new() }
+    }
+
+    fn prune(&mut self, now: u64) {
+        self.incoming.retain(|_, p| now.saturating_sub(p.at) < PAIR_WINDOW_SECS);
+        self.outgoing.retain(|_, p| now.saturating_sub(p.at) < PAIR_WINDOW_SECS);
+    }
+
+    /// Another machine claims our PIN was typed into it. A correct proof uses the PIN up; too
+    /// many wrong ones replace it, so it cannot be guessed by trying.
+    fn check_incoming(&mut self, me: &str, from: &str, peer: PairPeer, nonce: &str, proof: &str) -> bool {
+        if nonce.len() < 16 || proof != pin_proof(&self.pin, me, from, nonce) {
+            self.wrong += 1;
+            if self.wrong >= PIN_TRIES {
+                self.pin = new_pin();
+                self.wrong = 0;
+            }
+            return false;
+        }
+        self.pin = new_pin();
+        self.wrong = 0;
+        self.incoming.insert(from.to_string(), peer);
+        true
+    }
+
+    /// The other machine confirmed the PIN typed here was its own.
+    fn note_outgoing(&mut self, peer_id: &str, peer: PairPeer) {
+        self.outgoing.insert(peer_id.to_string(), peer);
+    }
+
+    /// Both halves done for this machine: forget them and hand back whom to trust.
+    fn complete(&mut self, peer_id: &str, now: u64) -> Option<PairPeer> {
+        self.prune(now);
+        if !self.incoming.contains_key(peer_id) || !self.outgoing.contains_key(peer_id) {
+            return None;
+        }
+        self.incoming.remove(peer_id);
+        self.outgoing.remove(peer_id)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Syncthing process + REST
 // ---------------------------------------------------------------------------
 
@@ -86,6 +182,11 @@ pub struct Runtime {
     child: Mutex<Option<std::process::Child>>,
     tasks: Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>,
     discovered: Mutex<HashMap<String, Discovered>>,
+    pairing: Mutex<Pairing>,
+    /// The discovery socket, which also carries PIN proofs and their answers.
+    socket: Mutex<Option<Arc<tokio::net::UdpSocket>>>,
+    /// Proofs we sent that are waiting for their answer, by one-time number.
+    waiting: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -168,6 +269,9 @@ impl Runtime {
             child: Mutex::new(Some(child)),
             tasks: Mutex::new(Vec::new()),
             discovered: Mutex::new(HashMap::new()),
+            pairing: Mutex::new(Pairing::new()),
+            socket: Mutex::new(None),
+            waiting: Mutex::new(HashMap::new()),
         });
 
         // Wait for the API.
@@ -305,13 +409,14 @@ struct Announce {
 
 async fn beacon(app: AppHandle, rt: Arc<Runtime>, name: String) {
     let sock = match tokio::net::UdpSocket::bind(("0.0.0.0", rt.port)).await {
-        Ok(s) => s,
+        Ok(s) => Arc::new(s),
         Err(e) => {
             emit_ui(&app, "sync-error", format!("Can't listen on UDP port {}: {e}. Is another app using it?", rt.port));
             return;
         }
     };
     let _ = sock.set_broadcast(true);
+    *rt.socket.lock().unwrap() = Some(sock.clone());
     let msg = serde_json::to_vec(&Announce {
         app: "open-launcher".into(),
         v: 1,
@@ -328,10 +433,6 @@ async fn beacon(app: AppHandle, rt: Arc<Runtime>, name: String) {
                 let _ = sock.send_to(&msg, ("255.255.255.255", rt.port)).await;
             }
             Ok((n, from)) = sock.recv_from(&mut buf) => {
-                let Ok(a) = serde_json::from_slice::<Announce>(&buf[..n]) else { continue };
-                if a.app != "open-launcher" || a.id == rt.device_id || a.id.len() < 50 {
-                    continue;
-                }
                 // Only private LAN addresses.
                 let ip = from.ip();
                 let private = match ip {
@@ -339,6 +440,52 @@ async fn beacon(app: AppHandle, rt: Arc<Runtime>, name: String) {
                     std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
                 };
                 if !private {
+                    continue;
+                }
+                let Ok(message) = serde_json::from_slice::<Value>(&buf[..n]) else { continue };
+                if message["app"] != "open-launcher" {
+                    continue;
+                }
+                let text = |key: &str| message[key].as_str().unwrap_or("").to_string();
+                match message["t"].as_str() {
+                    // Another machine says our PIN was typed into it.
+                    Some("pair") => {
+                        let (peer_id, nonce) = (text("from"), text("nonce"));
+                        if text("to") != rt.device_id || peer_id.len() < 50 || peer_id == rt.device_id {
+                            continue;
+                        }
+                        let peer_port = message["port"].as_u64().unwrap_or(rt.port as u64);
+                        let peer = PairPeer {
+                            name: text("name").chars().take(64).collect(),
+                            address: format!("tcp://{ip}:{peer_port}"),
+                            at: paths::now_secs(),
+                        };
+                        let ok = rt.pairing.lock().unwrap().check_incoming(&rt.device_id, &peer_id, peer, &nonce, &text("proof"));
+                        paths::applog(&format!("sync: {} sent a PIN proof: {}", short(&peer_id), if ok { "correct" } else { "wrong" }));
+                        let answer = json!({ "app": "open-launcher", "t": "pair-result", "from": rt.device_id, "to": peer_id, "nonce": nonce, "ok": ok });
+                        let _ = sock.send_to(answer.to_string().as_bytes(), from).await;
+                        if ok {
+                            finish_pairing(&app, &rt, &peer_id).await;
+                            if let Ok(status) = status_snapshot(&app, &rt).await {
+                                emit_ui(&app, "sync-status", status);
+                            }
+                        }
+                        continue;
+                    }
+                    // The answer to a proof we sent.
+                    Some("pair-result") => {
+                        if text("to") == rt.device_id {
+                            if let Some(waiter) = rt.waiting.lock().unwrap().remove(&text("nonce")) {
+                                let _ = waiter.send(message["ok"].as_bool().unwrap_or(false));
+                            }
+                        }
+                        continue;
+                    }
+                    Some(_) => continue,
+                    None => {}
+                }
+                let Ok(a) = serde_json::from_value::<Announce>(message) else { continue };
+                if a.id == rt.device_id || a.id.len() < 50 {
                     continue;
                 }
                 rt.discovered.lock().unwrap().insert(a.id.clone(), Discovered {
@@ -703,11 +850,25 @@ pub struct PendingPair {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct PairHalf {
+    pub device_id: String,
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct SyncStatus {
     pub running: bool,
     pub device_id: String,
     pub device_name: String,
     pub port: u16,
+    /// This machine's pairing PIN, to be typed into the other machine.
+    pub pin: String,
+    /// Machines our PIN was typed into, which now wait for theirs to be typed here.
+    pub pin_wanted: Vec<PairHalf>,
+    /// Machines whose PIN was typed here, which now wait for ours to be typed there.
+    pub pin_given: Vec<PairHalf>,
     pub paired: Vec<PeerStatus>,
     pub discovered: Vec<Discovered>,
     pub pending: Vec<PendingPair>,
@@ -764,11 +925,25 @@ async fn status_snapshot(app: &AppHandle, rt: &Runtime) -> Result<SyncStatus, St
         .unwrap_or_default();
     let _ = app;
     let (_, name) = my_identity();
+    let (pin, pin_wanted, pin_given) = {
+        let mut pairing = rt.pairing.lock().unwrap();
+        pairing.prune(now);
+        let halves = |map: &HashMap<String, PairPeer>, other: &HashMap<String, PairPeer>| -> Vec<PairHalf> {
+            map.iter()
+                .filter(|(id, _)| !other.contains_key(*id) && !paired_ids.contains(&id.as_str()))
+                .map(|(id, p)| PairHalf { device_id: id.clone(), name: p.name.clone(), address: p.address.clone() })
+                .collect()
+        };
+        (pairing.pin.clone(), halves(&pairing.incoming, &pairing.outgoing), halves(&pairing.outgoing, &pairing.incoming))
+    };
     Ok(SyncStatus {
         running: true,
         device_id: rt.device_id.clone(),
         device_name: name,
         port: rt.port,
+        pin,
+        pin_wanted,
+        pin_given,
         paired,
         discovered,
         pending,
@@ -828,6 +1003,9 @@ pub async fn sync_status(app: AppHandle) -> Result<SyncStatus, String> {
                 device_id: String::new(),
                 device_name: s.device_name.clone(),
                 port: s.sync_port,
+                pin: String::new(),
+                pin_wanted: vec![],
+                pin_given: vec![],
                 paired: vec![],
                 discovered: vec![],
                 pending: vec![],
@@ -838,18 +1016,9 @@ pub async fn sync_status(app: AppHandle) -> Result<SyncStatus, String> {
     }
 }
 
-/// Pair with a machine (one you found on the network, or one asking to pair).
-#[tauri::command]
-pub async fn sync_pair(app: AppHandle, device_id: String, name: String, address: Option<String>) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    let rt = runtime(&state).ok_or("Turn sync on first.")?;
-    if device_id.len() < 50 || device_id == rt.device_id {
-        return Err("That isn't another device.".into());
-    }
-    let address = address
-        .or_else(|| rt.discovered.lock().unwrap().get(&device_id).map(|d| d.address.clone()))
-        .filter(|a| a.starts_with("tcp://"))
-        .unwrap_or_else(|| "dynamic".into());
+/// Trust a machine: add it to Syncthing, limited to the local network.
+async fn add_device(app: &AppHandle, rt: &Runtime, device_id: &str, name: &str, address: &str) -> Result<(), String> {
+    let address = if address.starts_with("tcp://") { address.to_string() } else { "dynamic".to_string() };
     let mut device = rt.get("/rest/config/defaults/device").await.unwrap_or_else(|_| json!({}));
     device["deviceID"] = json!(device_id);
     device["name"] = json!(name);
@@ -859,8 +1028,74 @@ pub async fn sync_pair(app: AppHandle, device_id: String, name: String, address:
     device["introducer"] = json!(false);
     rt.put(&format!("/rest/config/devices/{device_id}"), device).await?;
     let _ = rt.delete(&format!("/rest/cluster/pending/devices?device={device_id}")).await;
-    let _ = upkeep_once(&app, &rt, 1).await;
-    Ok(pair_code(&rt.device_id, &device_id))
+    let _ = upkeep_once(app, rt, 1).await;
+    Ok(())
+}
+
+/// If both PINs have been exchanged with this machine, trust it. Returns whether it did.
+async fn finish_pairing(app: &AppHandle, rt: &Runtime, peer_id: &str) -> bool {
+    let done = rt.pairing.lock().unwrap().complete(peer_id, paths::now_secs());
+    let Some(peer) = done else { return false };
+    match add_device(app, rt, peer_id, &peer.name, &peer.address).await {
+        Ok(()) => {
+            paths::applog(&format!("sync: paired with {} ({})", peer.name, short(peer_id)));
+            true
+        }
+        Err(e) => {
+            emit_ui(app, "sync-error", format!("Pairing with {} could not be saved: {e}", peer.name));
+            false
+        }
+    }
+}
+
+/// The user typed another machine's PIN here. Sends that machine the proof and waits for its
+/// answer. Returns "paired" when both PINs have now been exchanged, "half" when the other
+/// machine still needs this machine's PIN typed into it.
+#[tauri::command]
+pub async fn sync_pair(app: AppHandle, device_id: String, name: String, address: Option<String>, pin: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let rt = runtime(&state).ok_or("Turn sync on first.")?;
+    if device_id.len() < 50 || device_id == rt.device_id {
+        return Err("That isn't another device.".into());
+    }
+    let pin = clean_pin(&pin);
+    if pin.len() != 6 {
+        return Err(format!("Type the six-digit PIN shown on {name}'s Devices page."));
+    }
+    let address = address
+        .or_else(|| rt.discovered.lock().unwrap().get(&device_id).map(|d| d.address.clone()))
+        .filter(|a| a.starts_with("tcp://"))
+        .ok_or_else(|| format!("{name} is not visible on the network right now."))?;
+    let target: std::net::SocketAddr = address
+        .trim_start_matches("tcp://")
+        .parse()
+        .map_err(|_| format!("{name} has an address this PC can't use ({address})."))?;
+    let socket = rt.socket.lock().unwrap().clone().ok_or("Sync is still starting; try again in a moment.")?;
+
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let (_, my_name) = my_identity();
+    let message = json!({
+        "app": "open-launcher", "t": "pair",
+        "from": rt.device_id, "to": device_id, "name": my_name, "port": rt.port,
+        "nonce": nonce, "proof": pin_proof(&pin, &device_id, &rt.device_id, &nonce),
+    });
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    rt.waiting.lock().unwrap().insert(nonce.clone(), sender);
+    let sent = socket.send_to(message.to_string().as_bytes(), target).await;
+    let answer = match sent {
+        Err(e) => Err(format!("Couldn't reach {name}: {e}")),
+        Ok(_) => match tokio::time::timeout(std::time::Duration::from_secs(4), receiver).await {
+            Ok(Ok(ok)) => Ok(ok),
+            _ => Err(format!("{name} did not answer. Check that it is running this version with sync on, and that port {} (UDP) is open on both PCs.", rt.port)),
+        },
+    };
+    rt.waiting.lock().unwrap().remove(&nonce);
+    if !answer? {
+        return Err(format!("That is not {name}'s PIN. Check the PIN on its Devices page; it changes after five wrong tries and each time it is used."));
+    }
+    rt.pairing.lock().unwrap().note_outgoing(&device_id, PairPeer { name, address, at: paths::now_secs() });
+    let paired = finish_pairing(&app, &rt, &device_id).await;
+    Ok(if paired { "paired" } else { "half" }.to_string())
 }
 
 #[tauri::command]
@@ -942,5 +1177,75 @@ pub async fn sync_cancel_transfer(app: AppHandle, folder_id: String) -> Result<(
 pub fn notify_library_changed(state: &AppState) {
     if let Some(rt) = runtime(state) {
         write_catalog(state, &rt, my_requests());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(name: &str) -> PairPeer {
+        PairPeer { name: name.into(), address: "tcp://192.168.1.20:9999".into(), at: 1000 }
+    }
+
+    #[test]
+    fn pairing_needs_both_pins() {
+        let (a_id, b_id) = ("AAAA", "BBBB");
+        let mut a = Pairing::new();
+        let mut b = Pairing::new();
+        let (a_pin, b_pin) = (a.pin.clone(), b.pin.clone());
+        assert_eq!(a_pin.len(), 6);
+
+        // A's PIN is typed into B: B proves it to A, and A confirms.
+        let nonce = "0123456789abcdef0123";
+        assert!(a.check_incoming(a_id, b_id, peer("B"), nonce, &pin_proof(&a_pin, a_id, b_id, nonce)));
+        b.note_outgoing(a_id, peer("A"));
+        // One PIN is not a pairing, on either machine.
+        assert_eq!(a.complete(b_id, 1001), None);
+        assert_eq!(b.complete(a_id, 1001), None);
+        // A PIN is used up by the proof that used it.
+        assert_ne!(a.pin, a_pin);
+        assert!(!a.check_incoming(a_id, b_id, peer("B"), nonce, &pin_proof(&a_pin, a_id, b_id, nonce)));
+
+        // B's PIN is typed into A: now both machines have both halves.
+        let nonce2 = "fedcba98765432100000";
+        assert!(b.check_incoming(b_id, a_id, peer("A"), nonce2, &pin_proof(&b_pin, b_id, a_id, nonce2)));
+        a.note_outgoing(b_id, peer("B"));
+        assert_eq!(a.complete(b_id, 1002), Some(peer("B")));
+        assert_eq!(b.complete(a_id, 1002), Some(peer("A")));
+        // And it is settled once.
+        assert_eq!(a.complete(b_id, 1003), None);
+    }
+
+    #[test]
+    fn wrong_pins_are_refused_and_wear_the_pin_out() {
+        let mut a = Pairing::new();
+        let first = a.pin.clone();
+        let nonce = "0123456789abcdef0123";
+        let wrong = if first == "000000" { "111111" } else { "000000" };
+        // A proof made for another machine, or by another machine, does not pass for this one.
+        assert!(!a.check_incoming("AAAA", "BBBB", peer("B"), nonce, &pin_proof(&first, "CCCC", "BBBB", nonce)));
+        assert!(!a.check_incoming("AAAA", "BBBB", peer("B"), nonce, &pin_proof(&first, "AAAA", "EEEE", nonce)));
+        // A short one-time number is refused even with the right PIN.
+        assert!(!a.check_incoming("AAAA", "BBBB", peer("B"), "short", &pin_proof(&first, "AAAA", "BBBB", "short")));
+        assert_eq!(a.pin, first);
+        for _ in 0..2 {
+            assert!(!a.check_incoming("AAAA", "BBBB", peer("B"), nonce, &pin_proof(wrong, "AAAA", "BBBB", nonce)));
+        }
+        // Five wrong tries in all: the PIN is replaced, and the old one no longer works.
+        assert_ne!(a.pin, first);
+        assert!(!a.check_incoming("AAAA", "BBBB", peer("B"), nonce, &pin_proof(&first, "AAAA", "BBBB", nonce)));
+        assert!(a.incoming.is_empty());
+    }
+
+    #[test]
+    fn half_pairings_expire() {
+        let mut a = Pairing::new();
+        a.note_outgoing("BBBB", peer("B"));
+        let pin = a.pin.clone();
+        let nonce = "0123456789abcdef0123";
+        assert!(a.check_incoming("AAAA", "BBBB", peer("B"), nonce, &pin_proof(&pin, "AAAA", "BBBB", nonce)));
+        assert_eq!(a.complete("BBBB", 1000 + PAIR_WINDOW_SECS + 1), None);
+        assert_eq!(clean_pin(" 123-456 "), "123456");
     }
 }
