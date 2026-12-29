@@ -253,13 +253,27 @@ pub struct SaveLocation {
     pub exists: bool,
     pub size: u64,
     pub files: u64,
-    /// "manifest" (Ludusavi) or "observed" (changed while you played).
+    /// "manifest" (Ludusavi), "observed" (changed while you played) or "chosen" (picked by hand).
     pub source: String,
+    /// When the newest file in it changed, in seconds since 1970.
+    pub last_changed: Option<u64>,
+    /// Its most recently changed files, newest first: a hint at what the folder holds.
+    pub recent: Vec<RecentFile>,
 }
 
-fn dir_stats(path: &Path) -> (u64, u64) {
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFile {
+    pub name: String,
+    pub modified: u64,
+}
+
+const RECENT_FILES: usize = 3;
+
+fn dir_stats(path: &Path) -> (u64, u64, Vec<RecentFile>) {
     let mut size = 0;
     let mut files = 0;
+    let mut recent: Vec<RecentFile> = Vec::new();
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -269,18 +283,45 @@ fn dir_stats(path: &Path) -> (u64, u64) {
                 stack.push(e.path());
             } else if ft.is_file() {
                 files += 1;
-                size += e.metadata().map(|m| m.len()).unwrap_or(0);
+                let Ok(meta) = e.metadata() else { continue };
+                size += meta.len();
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                recent.push(RecentFile { name: e.file_name().to_string_lossy().into_owned(), modified });
+                // Keep the list short while walking big folders.
+                if recent.len() > 64 {
+                    newest_first(&mut recent);
+                }
             }
         }
     }
-    (size, files)
+    newest_first(&mut recent);
+    (size, files, recent)
+}
+
+fn newest_first(files: &mut Vec<RecentFile>) {
+    files.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+    files.truncate(RECENT_FILES);
 }
 
 fn describe(game: &Game, token: &str, source: &str) -> Option<SaveLocation> {
     let path = resolve(game, token)?;
     let exists = path.exists();
-    let (size, files) = if exists { dir_stats(&path) } else { (0, 0) };
-    Some(SaveLocation { token: token.to_string(), path: path.display().to_string(), exists, size, files, source: source.into() })
+    let (size, files, recent) = if exists { dir_stats(&path) } else { (0, 0, Vec::new()) };
+    Some(SaveLocation {
+        token: token.to_string(),
+        path: path.display().to_string(),
+        exists,
+        size,
+        files,
+        source: source.into(),
+        last_changed: recent.first().map(|f| f.modified).filter(|m| *m > 0),
+        recent,
+    })
 }
 
 /// Save folders for a game: the manifest's, plus what was seen changing during play.
@@ -309,7 +350,71 @@ pub async fn detect_saves(state: State<'_, AppState>, id: String) -> Result<Vec<
             tokens.push((t.clone(), "observed"));
         }
     }
-    Ok(tokens.iter().filter_map(|(t, s)| describe(&game, t, s)).collect())
+    // Folders the user pointed at by hand, or ticked earlier, that nothing above lists.
+    for t in &game.save_paths {
+        if !tokens.iter().any(|(k, _)| k == t) {
+            tokens.push((t.clone(), "chosen"));
+        }
+    }
+    let mut found: Vec<SaveLocation> = tokens.iter().filter_map(|(t, s)| describe(&game, t, s)).collect();
+    order_locations(&mut found);
+    Ok(found)
+}
+
+/// Known locations first, then hand-picked ones, then the guesses with the most recently
+/// changed on top: that one is the likeliest to be the saves.
+fn order_locations(found: &mut [SaveLocation]) {
+    let rank = |s: &str| match s {
+        "manifest" => 0,
+        "chosen" => 1,
+        _ => 2,
+    };
+    found.sort_by(|a, b| {
+        rank(&a.source).cmp(&rank(&b.source)).then_with(|| b.last_changed.cmp(&a.last_changed))
+    });
+}
+
+/// The token for a folder the user picked by hand, if it is somewhere saves can be synced
+/// from: the game's user folders, its prefix, or its own folder.
+fn token_for(game: &Game, folder: &Path) -> Option<String> {
+    let rel = |base: &Path| {
+        folder.strip_prefix(base).ok().map(|r| {
+            r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+        })
+    };
+    if let Some(r) = rel(&user_home(game)).filter(|r| !r.is_empty()) {
+        return Some(format!("prefix:users/steamuser/{r}"));
+    }
+    #[cfg(not(windows))]
+    if let Some(r) = rel(&drive_c(game)).filter(|r| !r.is_empty()) {
+        return Some(format!("prefix:{r}"));
+    }
+    rel(&game.install_dir).filter(|r| !r.is_empty()).map(|r| format!("game:{r}"))
+}
+
+/// "I know where my saves are": add a folder picked by hand to this game's save folders.
+#[tauri::command]
+pub fn add_save_folder(state: State<'_, AppState>, id: String, path: String) -> Result<Game, String> {
+    let game = library::find_game(&state, &id)?;
+    let folder = PathBuf::from(&path);
+    if !folder.is_dir() {
+        return Err("That folder doesn't exist.".into());
+    }
+    let token = token_for(&game, &folder).ok_or(if cfg!(windows) {
+        "Choose a folder inside your user folder or inside the game's own folder."
+    } else {
+        "Choose a folder inside the game's prefix or inside the game's own folder."
+    })?;
+    let game = {
+        let mut games = state.library.lock().unwrap();
+        let g = games.iter_mut().find(|g| g.id == id).ok_or("Game not found")?;
+        let mut paths = g.save_paths.clone();
+        paths.push(token);
+        g.save_paths = dedupe(paths);
+        g.clone()
+    };
+    library::save(&state);
+    Ok(game)
 }
 
 /// Choose which folders are this game's saves, and whether to sync them.

@@ -6,6 +6,9 @@
 //! - artwork: IStoreBrowseService/GetItems with include_assets (gives the hashed file names
 //!   newer games use), falling back to the classic CDN paths.
 //!
+//! - details: https://store.steampowered.com/api/appdetails?appids=… (description, developer,
+//!   release date, genres), one request per game, kept in the library.
+//!
 //! umu: Steam games use GAMEID `umu-<appid>`, which lets umu-protonfixes apply the same
 //! per-game fixes Steam's Proton would.
 
@@ -14,7 +17,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
-use crate::library::{self, Game, GameArt};
+use crate::library::{self, Game, GameArt, GameInfo};
 use crate::{emit_ui, paths, AppState};
 
 const CDN: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
@@ -274,6 +277,59 @@ async fn fetch_image(url: Option<String>, dir: &std::path::Path, stem: &str) -> 
     Some(path.display().to_string())
 }
 
+/// Store text comes with HTML entities and the odd tag; the page shows plain text.
+fn plain_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for c in raw.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn info_from(details: &Value) -> GameInfo {
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
+    GameInfo {
+        description: plain_text(details["short_description"].as_str().unwrap_or_default()),
+        developers: strings(&details["developers"]),
+        release_date: details["release_date"]["date"].as_str().unwrap_or_default().to_string(),
+        genres: details["genres"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|g| g["description"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// The store page's short description, developer, release date and genres.
+async fn store_info(app_id: u64) -> Option<GameInfo> {
+    let v: Value = client()
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", app_id.to_string()), ("l", "english".to_string()), ("cc", "US".to_string())])
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let entry = &v[app_id.to_string()];
+    (entry["success"].as_bool() == Some(true)).then(|| info_from(&entry["data"]))
+}
+
 pub fn art_dir(game_id: &str) -> PathBuf {
     paths::base().join("art").join(game_id)
 }
@@ -288,6 +344,7 @@ pub async fn steam_apply(app: AppHandle, id: String, app_id: u64, name: String) 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
     let (portrait, hero, header, logo) = art_urls(app_id).await;
+    let info = store_info(app_id).await;
     let (portrait, hero, header, logo) = tokio::join!(
         fetch_image(portrait, &dir, "portrait"),
         fetch_image(hero, &dir, "hero"),
@@ -301,6 +358,7 @@ pub async fn steam_apply(app: AppHandle, id: String, app_id: u64, name: String) 
         game.name = name.trim().to_string();
         game.steam_app_id = Some(app_id);
         game.art = Some(GameArt { portrait, hero, header, logo });
+        game.info = info;
         if game.umu_id.is_empty() || game.umu_id == "0" || game.umu_id.starts_with("umu-") {
             game.umu_id = format!("umu-{app_id}");
         }
@@ -308,6 +366,28 @@ pub async fn steam_apply(app: AppHandle, id: String, app_id: u64, name: String) 
     };
     library::save(&state);
     library::refresh_prefix_links(&state);
+    let game = library::find_game(&state, &id)?;
+    emit_ui(&app, "library-changed", ());
+    Ok(game)
+}
+
+/// The store details for a game that was matched before they were kept. Asked for once,
+/// when its page is first opened; afterwards they come from the library.
+#[tauri::command]
+pub async fn steam_info(app: AppHandle, id: String) -> Result<Game, String> {
+    let state = app.state::<AppState>();
+    let game = library::find_game(&state, &id)?;
+    let Some(app_id) = game.steam_app_id else { return Ok(game) };
+    if game.info.is_some() {
+        return Ok(game);
+    }
+    let info = store_info(app_id).await.ok_or("Steam didn't return details for this game.")?;
+    {
+        let mut games = state.library.lock().unwrap();
+        let game = games.iter_mut().find(|g| g.id == id).ok_or("Game not found")?;
+        game.info = Some(info);
+    }
+    library::save(&state);
     let game = library::find_game(&state, &id)?;
     emit_ui(&app, "library-changed", ());
     Ok(game)
@@ -323,6 +403,7 @@ pub fn steam_clear(app: AppHandle, id: String) -> Result<Game, String> {
         let game = games.iter_mut().find(|g| g.id == id).ok_or("Game not found")?;
         game.steam_app_id = None;
         game.art = None;
+        game.info = None;
         if game.umu_id.starts_with("umu-") {
             game.umu_id.clear();
         }
@@ -351,5 +432,23 @@ mod tests {
         assert!(similarity("Hollow Knight Silksong", "Hollow Knight: Silksong") > 0.95);
         assert!(similarity("Hades", "Hades II") < similarity("Hades", "Hades"));
         assert!(similarity("Megabonk", "MEGABONK") > 0.99);
+    }
+
+    #[test]
+    fn store_details_become_plain_text() {
+        assert_eq!(plain_text("Tom &amp; Jerry&#39;s <b>big</b>\n &quot;day&quot;"), "Tom & Jerry's big \"day\"");
+        let v = json!({
+            "short_description": "Smash &amp; grab.",
+            "developers": ["A", "B"],
+            "release_date": { "coming_soon": false, "date": "Sep 18, 2025" },
+            "genres": [{ "id": "1", "description": "Action" }, { "id": "4", "description": "Casual" }]
+        });
+        let info = info_from(&v);
+        assert_eq!(info.description, "Smash & grab.");
+        assert_eq!(info.developers, vec!["A", "B"]);
+        assert_eq!(info.release_date, "Sep 18, 2025");
+        assert_eq!(info.genres, vec!["Action", "Casual"]);
+        // Missing fields are empty, not an error.
+        assert!(info_from(&json!({})).description.is_empty());
     }
 }

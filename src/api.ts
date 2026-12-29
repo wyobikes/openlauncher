@@ -22,6 +22,8 @@ export interface Game {
   syncSaves: boolean;
   savesSyncedAt: number | null;
   saveSuggestions: string[];
+  /** From the game's Steam store page; null until it has been matched and fetched. */
+  info: { description: string; developers: string[]; releaseDate: string; genres: string[] } | null;
 }
 
 export interface SaveLocation {
@@ -31,6 +33,10 @@ export interface SaveLocation {
   size: number;
   files: number;
   source: "manifest" | "observed" | "chosen";
+  /** Seconds since 1970 of its newest file, or null if it has none. */
+  lastChanged: number | null;
+  /** Its most recently changed files, newest first. */
+  recent: { name: string; modified: number }[];
 }
 
 export interface CatalogGame {
@@ -126,6 +132,8 @@ export interface Settings {
   syncPort: number;
   deviceName: string;
   overlay: OverlaySettings;
+  /** "light": blurred game artwork behind the window. "dark": black, with a glow around the game banner. */
+  theme: "light" | "dark";
 }
 
 /** True in the Windows build: its web view says so. Used for wording, never for security. */
@@ -295,6 +303,7 @@ export const api = {
   }) => invoke<Game>("update_game", { update }),
   detectSaves: (id: string) => invoke<SaveLocation[]>("detect_saves", { id }),
   setSavePaths: (id: string, tokens: string[], sync: boolean) => invoke<Game>("set_save_paths", { id, tokens, sync }),
+  addSaveFolder: (id: string, path: string) => invoke<Game>("add_save_folder", { id, path }),
   pushSavesNow: (id: string) => invoke<void>("push_saves_now", { id }),
   openSaveBackups: (id: string) => invoke<void>("open_save_backups", { id }),
   syncStatus: () => invoke<SyncStatus>("sync_status"),
@@ -309,6 +318,8 @@ export const api = {
   steamGuess: (id: string) => invoke<SteamGuess>("steam_guess", { id }),
   steamApply: (id: string, appId: number, name: string) => invoke<Game>("steam_apply", { id, appId, name }),
   steamClear: (id: string) => invoke<Game>("steam_clear", { id }),
+  /** Fetches the store description once for a matched game that has none yet. */
+  steamInfo: (id: string) => invoke<Game>("steam_info", { id }),
   removeGame: (id: string, deleteFiles: boolean, deletePrefix: boolean) =>
     invoke<void>("remove_game", { id, deleteFiles, deletePrefix }),
   scanExecutables: (dir: string) => invoke<ExeCandidate[]>("scan_executables", { dir }),

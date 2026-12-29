@@ -59,6 +59,19 @@ pub struct Game {
     /// Folders that changed while playing (for games the save manifest doesn't know).
     #[serde(default)]
     pub save_suggestions: Vec<String>,
+    /// Description and details from the game's Steam store page.
+    #[serde(default)]
+    pub info: Option<GameInfo>,
+}
+
+/// What the game page's About tab shows. Fetched from the Steam store, kept locally.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GameInfo {
+    pub description: String,
+    pub developers: Vec<String>,
+    pub release_date: String,
+    pub genres: Vec<String>,
 }
 
 /// Local copies of Steam artwork.
@@ -142,6 +155,7 @@ pub fn create_game(
         sync_saves: false,
         saves_synced_at: None,
         save_suggestions: vec![],
+            info: None,
     };
     state.library.lock().unwrap().push(game.clone());
     save(state);
@@ -1208,6 +1222,7 @@ mod tests {
             sync_saves: false,
             saves_synced_at: None,
             save_suggestions: vec![],
+            info: None,
         }
     }
 

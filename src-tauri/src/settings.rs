@@ -4,6 +4,15 @@ use tauri::State;
 
 use crate::{AppState, paths, store};
 
+/// The window's look: blurred game artwork behind everything, or plain dark.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
 /// How a game gets started.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +55,7 @@ pub struct Settings {
     pub device_name: String,
     /// The in-game overlay: Guide-button menu and statistics HUD.
     pub overlay: crate::overlay::OverlaySettings,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
@@ -72,6 +82,7 @@ impl Default for Settings {
             sync_port: 9999,
             device_name: crate::sync::default_device_name(),
             overlay: Default::default(),
+            theme: Theme::Light,
         }
     }
 }

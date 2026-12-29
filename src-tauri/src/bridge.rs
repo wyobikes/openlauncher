@@ -182,8 +182,10 @@ async fn dispatch(app: &AppHandle, cmd: &str, a: &Value) -> Result<Value, String
         "steam_guess" => ok(steam::steam_guess(app.state(), arg(a, "id")?).await?),
         "steam_apply" => ok(steam::steam_apply(app.clone(), arg(a, "id")?, arg(a, "appId")?, arg(a, "name")?).await?),
         "steam_clear" => ok(steam::steam_clear(app.clone(), arg(a, "id")?)?),
+        "steam_info" => ok(steam::steam_info(app.clone(), arg(a, "id")?).await?),
         // saves
         "detect_saves" => ok(saves::detect_saves(app.state(), arg(a, "id")?).await?),
+        "add_save_folder" => ok(saves::add_save_folder(app.state(), arg(a, "id")?, arg(a, "path")?)?),
         "set_save_paths" => ok(saves::set_save_paths(app.state(), arg(a, "id")?, arg(a, "tokens")?, arg(a, "sync")?)?),
         "push_saves_now" => ok(saves::push_saves_now(app.clone(), arg(a, "id")?)?),
         "open_save_backups" => ok(saves::open_save_backups(app.clone(), arg(a, "id")?)?),
