@@ -3,6 +3,7 @@ import { api, Download, ExeCandidate, PROVIDER_LABEL, formatBytes, IS_WINDOWS } 
 import ExePicker from "../components/ExePicker";
 import Modal from "../components/Modal";
 import Icon from "../components/Icon";
+import "../styles/downloads.css";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
   remote: "On debrid server",
@@ -43,16 +44,18 @@ export default function DownloadsPage({
         <button onClick={() => run(() => api.clearFinishedDownloads())}>Clear finished</button>
       </header>
 
-      <div className="row add-url">
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && url && add()}
-          placeholder="Paste a direct link, hoster link or magnet link"
-        />
-        <button className="primary" disabled={!url} onClick={add}>
-          Download
-        </button>
+      <div className="sec">
+        <div className="inline dl-add">
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && url && add()}
+            placeholder="Paste a direct link, hoster link or magnet link"
+          />
+          <button className="main" disabled={!url} onClick={add}>
+            Download
+          </button>
+        </div>
       </div>
 
       {downloads.length === 0 && (
@@ -62,76 +65,82 @@ export default function DownloadsPage({
         </div>
       )}
 
-      <div className="dl-list">
-        {downloads.map((d) => {
-          const pct = d.total > 0 ? Math.min(100, (d.completed / d.total) * 100) : 0;
-          return (
-            <div key={d.id} className={`dl-item status-${d.status}`}>
-              <div className="dl-main">
-                <div className="dl-name" title={d.url}>
-                  {d.kind.type === "proton" && <span className="tag">Proton</span>}
-                  {(d.source === "magnet" || d.debrid?.kind === "torrent") && <span className="tag">Torrent</span>}
-                  {d.debrid && <span className="tag ok">{PROVIDER_LABEL[d.debrid.provider]}</span>}
-                  {d.name}
-                </div>
-                <div className="small muted">
-                  {STATUS_LABEL[d.status]}
-                  {d.status === "remote" && d.debrid && ` · ${d.debrid.remoteStatus || "queued"} · ${Math.round(d.debrid.remoteProgress * 100)}%`}
-                  {d.parts.length > 1 && ` · ${d.parts.filter((p) => p.done).length}/${d.parts.length} files`}
-                  {d.status === "active" && d.speed > 0 && ` · ${formatBytes(d.speed)}/s`}
-                  {d.total > 0 && ` · ${formatBytes(d.completed)} / ${formatBytes(d.total)}`}
-                  {d.browserManaged && d.status === "active" && " · downloading in browser"}
-                </div>
-                {d.status === "remote" && d.debrid && (
-                  <div className="progress remote">
-                    <div style={{ width: `${Math.round(d.debrid.remoteProgress * 100)}%` }} />
+      {downloads.length > 0 && (
+        <div className="sec">
+          <div className="rows">
+            {downloads.map((d) => {
+              const pct = d.total > 0 ? Math.min(100, (d.completed / d.total) * 100) : 0;
+              return (
+                <div key={d.id} className={`lrow dl-row status-${d.status}`}>
+                  <div className="grow">
+                    <div className="name" title={d.url}>
+                      {d.kind.type === "proton" && <span className="tag">Proton</span>}
+                      {(d.source === "magnet" || d.debrid?.kind === "torrent") && <span className="tag">Torrent</span>}
+                      {d.debrid && <span className="tag ok">{PROVIDER_LABEL[d.debrid.provider]}</span>}
+                      <span>{d.name}</span>
+                    </div>
+                    <div className="meta">
+                      {STATUS_LABEL[d.status]}
+                      {d.status === "remote" && d.debrid && ` · ${d.debrid.remoteStatus || "queued"} · ${Math.round(d.debrid.remoteProgress * 100)}%`}
+                      {d.parts.length > 1 && ` · ${d.parts.filter((p) => p.done).length}/${d.parts.length} files`}
+                      {d.status === "active" && d.speed > 0 && ` · ${formatBytes(d.speed)}/s`}
+                      {d.total > 0 && ` · ${formatBytes(d.completed)} / ${formatBytes(d.total)}`}
+                      {d.browserManaged && d.status === "active" && " · downloading in browser"}
+                    </div>
+                    {d.status === "remote" && d.debrid && (
+                      <div className="bar">
+                        <i style={{ width: `${Math.round(d.debrid.remoteProgress * 100)}%` }} />
+                      </div>
+                    )}
+                    {["active", "waiting", "paused"].includes(d.status) && (
+                      <div className="bar">
+                        <i style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                    {d.status === "processing" && (
+                      <div className="bar indeterminate">
+                        <i />
+                      </div>
+                    )}
+                    {d.error && <div className="note warn">{d.error}</div>}
+                    {d.result && <div className="meta">→ {d.result}</div>}
+                    {d.status === "multipart" && (
+                      <div className="note">Download every part, then press Extract on any of them.</div>
+                    )}
                   </div>
-                )}
-                {["active", "waiting", "paused"].includes(d.status) && (
-                  <div className="progress">
-                    <div style={{ width: `${pct}%` }} />
-                  </div>
-                )}
-                {d.status === "processing" && <div className="progress indeterminate"><div /></div>}
-                {d.error && <div className="small warn">{d.error}</div>}
-                {d.result && <div className="small muted">→ {d.result}</div>}
-                {d.status === "multipart" && (
-                  <div className="small muted">Download every part, then press Extract on any of them.</div>
-                )}
-              </div>
-              <div className="dl-actions">
-                {d.status === "active" && !d.browserManaged && (
-                  <button onClick={() => run(() => api.pauseDownload(d.id))}>Pause</button>
-                )}
-                {(d.status === "paused" || (d.status === "error" && !d.browserManaged)) && (
-                  <button onClick={() => run(() => api.resumeDownload(d.id))}>
-                    {d.status === "paused" ? "Resume" : "Retry"}
-                  </button>
-                )}
-                {d.source === "browser" && !d.browserManaged && (d.status === "error" || d.status === "failed") && (
-                  <button title="The site refused the fast downloader: let the browser download it" onClick={() => run(() => api.chromiumDownloadInBrowser(d.id))}>
-                    Download in browser
-                  </button>
-                )}
-                {(d.status === "multipart" || (d.status === "failed" && d.files.length > 0)) && (
-                  <button onClick={() => run(() => api.extractDownload(d.id))}>Extract</button>
-                )}
-                {d.status === "ready" && (
-                  <button className="primary" onClick={() => setImporting(d)}>
-                    Add to library
-                  </button>
-                )}
-                {d.result && <button onClick={() => run(() => api.openFolder(d.result!))}>Open</button>}
-                {d.status !== "processing" && (
-                  <button className="icon-btn" title="Remove" aria-label="Remove" onClick={() => setCancelling(d)}>
-                    <Icon name="close" />
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+                  {d.status === "active" && !d.browserManaged && (
+                    <button className="sm" onClick={() => run(() => api.pauseDownload(d.id))}>Pause</button>
+                  )}
+                  {(d.status === "paused" || (d.status === "error" && !d.browserManaged)) && (
+                    <button className="sm" onClick={() => run(() => api.resumeDownload(d.id))}>
+                      {d.status === "paused" ? "Resume" : "Retry"}
+                    </button>
+                  )}
+                  {d.source === "browser" && !d.browserManaged && (d.status === "error" || d.status === "failed") && (
+                    <button className="sm" title="The site refused the fast downloader: let the browser download it" onClick={() => run(() => api.chromiumDownloadInBrowser(d.id))}>
+                      Download in browser
+                    </button>
+                  )}
+                  {(d.status === "multipart" || (d.status === "failed" && d.files.length > 0)) && (
+                    <button className="sm" onClick={() => run(() => api.extractDownload(d.id))}>Extract</button>
+                  )}
+                  {d.status === "ready" && (
+                    <button className="sm main" onClick={() => setImporting(d)}>
+                      Add to library
+                    </button>
+                  )}
+                  {d.result && <button className="sm" onClick={() => run(() => api.openFolder(d.result!))}>Open</button>}
+                  {d.status !== "processing" && (
+                    <button className="sm icon-btn" title="Remove" aria-label="Remove" onClick={() => setCancelling(d)}>
+                      <Icon name="close" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {importing && (
         <ImportDialog
@@ -154,7 +163,6 @@ export default function DownloadsPage({
               <button onClick={() => setCancelling(null)}>Keep</button>
               {["remote", "waiting", "active", "paused", "error", "multipart", "failed"].includes(cancelling.status) && (
                 <button
-                  className="danger"
                   onClick={() =>
                     run(async () => {
                       await api.cancelDownload(cancelling.id, true);
@@ -230,11 +238,11 @@ function ImportDialog({
         <>
           <button onClick={onClose}>Cancel</button>
           {selected?.installer ? (
-            <button className="primary" disabled={!exe || !name} onClick={() => importIt(true)}>
+            <button className="main" disabled={!exe || !name} onClick={() => importIt(true)}>
               Add and run installer
             </button>
           ) : (
-            <button className="primary" disabled={!exe || !name} onClick={() => importIt(false)}>
+            <button className="main" disabled={!exe || !name} onClick={() => importIt(false)}>
               Add game
             </button>
           )}

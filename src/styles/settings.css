@@ -1,0 +1,62 @@
+/*
+ * Settings page (and the debrid cells inside it). This file loads before App.css and
+ * look.css (it is imported from the page), so every rule is scoped to .page.settings
+ * to win on specificity.
+ */
+
+/* A tick box inside a field must not take the field's full-width input rule. */
+.page.settings .pick input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  padding: 0;
+}
+.page.settings .help.warn,
+.page.settings .note.warn {
+  color: var(--warn-text);
+}
+.page.settings .note.ok {
+  color: var(--ok-on-art);
+}
+
+/* Debrid: one provider per grid cell; the field, then its buttons, then a note. */
+.page.settings .debrid-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+/* The account line sits where the token box was, but is not clickable. */
+.page.settings .pick.acct {
+  cursor: default;
+}
+/* Beside a full-height field, a status is as tall as the buttons next to it. */
+.page.settings .inline > .status {
+  min-height: var(--control);
+  padding: 0 var(--s-4);
+  flex-shrink: 0;
+}
+.page.settings .inline > button {
+  flex-shrink: 0;
+}
+.page.settings .grid2 > .actions {
+  flex-wrap: wrap;
+}
+
+.page.settings .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.page.settings .devcmd {
+  margin: 0;
+  padding: var(--s-4);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-control);
+  background: var(--field);
+}

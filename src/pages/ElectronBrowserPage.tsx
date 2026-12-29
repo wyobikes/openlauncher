@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { PROVIDER_LABEL, Settings, api, errorText } from "../api";
 import Icon from "../components/Icon";
+import "../styles/browser.css";
 
 /** Electron edition: the browser lives inside this page, with real Chromium tabs. */
 
@@ -143,7 +144,7 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
           placeholder="Search or enter address"
           spellCheck={false}
         />
-        <button className={`icon-btn shield ${shieldOn ? "on" : "off"}`} title={shieldTitle} onClick={() => browser().toggleAdblock()}>
+        <button className={`icon-btn shield ${shieldOn ? "main on" : "off"}`} title={shieldTitle} aria-label={shieldTitle} aria-pressed={!!shieldOn} onClick={() => browser().toggleAdblock()}>
           <Icon name="shield" />
         </button>
         {settings.debridProvider && (
@@ -156,7 +157,7 @@ export default function ElectronBrowserPage({ settings, notify }: { settings: Se
         </button>
       </div>
       <div className="browser-status">
-        <span className="muted small ellipsis">{state.adblock.state === "error" ? state.adblock.message : ""}</span>
+        <span className="warn small ellipsis">{state.adblock.state === "error" ? state.adblock.message : ""}</span>
         {status && (
           <span className={`small ${status.error ? "warn" : "ok-text"}`} onClick={() => setStatus(null)}>
             {status.text}

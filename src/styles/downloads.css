@@ -1,0 +1,11 @@
+/* Downloads page: pieces the shared look (look.css) doesn't cover. */
+.dl-add > input {
+  flex: 1;
+  min-width: 0;
+}
+.dl-row .bar {
+  margin-top: var(--s-2);
+}
+.dl-row > button {
+  flex-shrink: 0;
+}

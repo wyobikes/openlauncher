@@ -16,6 +16,8 @@ const PATHS = {
   bolt: <><path d="M13 3.5 5.5 13.500H12l-1 7 7.5-10H12l1-7z" /></>,
   menu: <><path d="M4.5 7h15" /><path d="M4.5 12h15" /><path d="M4.5 17h15" /></>,
   plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+  prev: <><path d="M14.5 6l-6 6 6 6" /></>,
+  next: <><path d="M9.5 6l6 6-6 6" /></>,
   play: <><path d="M8 5.500v13l10.5-6.500L8 5.500z" /></>,
   stop: <><rect x="6.5" y="6.5" width="11" height="11" rx="1.5" /></>,
 } as const;

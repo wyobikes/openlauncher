@@ -1,0 +1,50 @@
+/* Devices page: pieces the shared look (look.css) doesn't cover. */
+
+/* "This PC": two matching boxes, the PIN and this PC's name. */
+.pc-duo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-4) var(--s-6);
+}
+.pc-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  min-width: 0;
+  padding: var(--s-6);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius);
+  background: rgba(13, 15, 18, 0.28);
+  text-align: center;
+}
+.pc-box .pc-lbl {
+  font-size: 12px;
+  color: var(--on-art-muted);
+}
+.pc-box .pc-big {
+  max-width: 100%;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-box .pc-big.pc-name {
+  letter-spacing: 0;
+}
+
+/* The PIN form lays its field and button straight into the row's columns. */
+.pair-form {
+  display: contents;
+}
+.lrow .note.ok {
+  color: var(--ok-on-art);
+}
+.lrow .bar {
+  margin-top: var(--s-2);
+}

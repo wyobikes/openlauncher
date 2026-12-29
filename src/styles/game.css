@@ -1,0 +1,342 @@
+/*
+ * A game's page: banner, tabs, and the library along the bottom.
+ * The banner takes whatever height the tabs and the library strip leave, up to the full,
+ * uncropped artwork (1920x620), so the page fits the window whenever it can.
+ */
+.page.game {
+  --tiles: 3;
+  container-type: inline-size;
+  gap: var(--s-6);
+  padding-bottom: 44px;
+}
+
+/* ── Banner ─────────────────────────────────────────────────────────────── */
+.page.game > .banner {
+  position: relative;
+  flex: 1 1 170px;
+  min-height: 170px;
+  max-height: calc(min(100cqw, var(--col-wide)) * 620 / 1920);
+  border-radius: var(--radius);
+  background-size: cover;
+  background-position: center 18%;
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.7);
+}
+.banner.plain {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--glass-line);
+}
+.banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, transparent 45%, rgba(13, 15, 18, 0.88));
+}
+/* Dark theme: the only artwork colour on the page is a glow from behind the banner. */
+.banner::before {
+  content: "";
+  position: absolute;
+  inset: -14px -14px -30px;
+  z-index: -1;
+  border-radius: 40px;
+  background: inherit;
+  filter: blur(44px) saturate(1.8) brightness(1.15);
+  opacity: 0;
+  pointer-events: none;
+}
+.theme-dark .banner:not(.plain)::before {
+  opacity: 0.85;
+}
+.theme-dark .page.game > .banner {
+  box-shadow: none;
+}
+.banner-back {
+  position: absolute;
+  z-index: 1;
+  top: var(--inset);
+  left: var(--inset);
+  background: rgba(13, 15, 18, 0.55);
+  border-color: var(--glass-line);
+}
+.banner-foot {
+  position: absolute;
+  z-index: 1;
+  left: var(--inset);
+  right: var(--inset);
+  bottom: var(--inset);
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.banner-foot h1 {
+  margin: 0 var(--s-4) 0 0;
+  font-size: 34px;
+  line-height: 1.1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+}
+.banner-foot .spacer {
+  flex: 1;
+}
+.banner-foot button {
+  flex-shrink: 0;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  border-color: var(--edge-strong);
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-6);
+  margin: 0;
+}
+.facts div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.facts dt {
+  font-size: 12px;
+  color: var(--on-art-muted);
+}
+.facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.banner-foot .facts {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  padding-left: var(--s-6);
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+.banner-foot .facts dt {
+  color: #d5d9e3;
+}
+
+/* ── Tabs and their contents ────────────────────────────────────────────── */
+.panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-5);
+}
+.panel .tabs {
+  justify-content: center;
+}
+.bodies {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--inset);
+}
+.bodies > * {
+  width: 100%;
+  max-width: var(--col);
+}
+.about-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-5);
+  text-align: center;
+  max-width: 76ch;
+}
+.about-body > p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  text-wrap: balance;
+}
+.about-body .facts {
+  justify-content: center;
+  gap: var(--s-2) 48px;
+}
+.about-body .facts div {
+  align-items: center;
+}
+.about-body .identify,
+.about-body .notice {
+  width: 100%;
+  text-align: left;
+}
+.props .exe-picker .row > select {
+  flex: 1;
+  min-width: 0;
+}
+.advanced {
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--glass-line);
+}
+button.on {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: #fff;
+}
+.conwrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+/* A fixed box that scrolls inside itself, so a long session never grows the page. */
+.conwrap .console {
+  flex: none;
+  height: 210px;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+}
+
+/* ── Saves ──────────────────────────────────────────────────────────────── */
+.saves .field {
+  min-width: 0;
+}
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-control);
+}
+.recent li {
+  display: flex;
+  gap: var(--s-4);
+  font-size: 12px;
+  color: var(--on-art-muted);
+}
+.recent li code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent li span {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Library strip ──────────────────────────────────────────────────────── */
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: auto;
+}
+.strip-head {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--inset);
+  min-height: var(--control);
+}
+.strip-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-art-muted);
+}
+.strip-head button {
+  padding: 0 var(--s-3);
+  margin-right: calc(-1 * var(--s-3));
+}
+.strip-head .icon {
+  width: 14px;
+  height: 14px;
+}
+.strip-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+  --tile: calc((min(100cqw, var(--col-wide)) - 2 * (var(--control) + var(--s-4)) - (var(--tiles) - 1) * var(--s-4)) / var(--tiles));
+}
+button.arrow {
+  width: var(--control);
+  padding: 0;
+  flex-shrink: 0;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: rgba(13, 15, 18, 0.45);
+  border-color: var(--glass-line);
+  /* Centred on the tile image, not on the image plus its name. */
+  margin-top: calc(var(--tile) * 215 / 460 / 2 - var(--control) / 2 + var(--s-2));
+}
+button.arrow:disabled {
+  opacity: 0.3;
+}
+.shelf {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: var(--s-4);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: var(--s-2) 0;
+  scrollbar-width: none;
+}
+.shelf::-webkit-scrollbar {
+  display: none;
+}
+button.cover {
+  flex: 0 0 calc((100% - (var(--tiles) - 1) * var(--s-4)) / var(--tiles));
+  scroll-snap-align: start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-3);
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  white-space: normal;
+}
+button.cover:hover:not(:disabled) {
+  background: transparent;
+}
+.cover img,
+.cover-blank {
+  width: 100%;
+  aspect-ratio: 460 / 215;
+  object-fit: cover;
+  display: block;
+  border-radius: var(--radius);
+  border: 1px solid var(--glass-line);
+  box-shadow: 0 12px 24px -12px rgba(0, 0, 0, 0.8);
+  transition: transform 180ms var(--ease-out), border-color 180ms;
+}
+.cover-blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 15, 18, 0.45);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--on-art-muted);
+}
+.cover:hover img,
+.cover:hover .cover-blank {
+  transform: translateY(-3px);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.cover[aria-current="true"] img,
+.cover[aria-current="true"] .cover-blank {
+  border-color: #fff;
+  box-shadow: 0 0 0 1px #fff, 0 12px 24px -12px rgba(0, 0, 0, 0.8);
+}
+.cover-name {
+  padding: 0 var(--s-1);
+  font-weight: 600;
+  font-size: 13px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover img,
+  .cover-blank {
+    transition: none;
+  }
+}

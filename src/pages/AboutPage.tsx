@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import "../styles/about.css";
 import { isElectron } from "./ElectronBrowserPage";
 
 function Link({ href, children }: { href: string; children: React.ReactNode }) {
@@ -24,22 +25,30 @@ export default function AboutPage({ windows }: { windows: boolean }) {
   }, []);
 
   return (
-    <div className="page about">
+    <div className="page aboutpg">
       <header className="page-head">
         <h1>About</h1>
-        {version && <span className="muted small">Open Launcher {version}</span>}
+        {version && <span className="sub">Open Launcher {version}</span>}
       </header>
 
-      <section className="card">
+      <div className="sec">
         <h2>About Open Launcher</h2>
-        <p>This is an experimental launcher with a few main goals:</p>
+        <p className="help lead">This is an experimental launcher with a few main goals:</p>
         <ol className="goals">
-          <li>Provide a simple and easy to use game launcher for Linux, without relying on Steam.</li>
+          <li>
+            {windows
+              ? "Provide a simple and easy to use game launcher, without relying on Steam."
+              : "Provide a simple and easy to use game launcher for Linux, without relying on Steam."}
+          </li>
           <li>
             Provide a fast download tool for games added through the built-in browser, with pause and retry for people
             on VPNs or weak internet.
           </li>
-          <li>Provide easier navigation and organization for Proton prefix locations and save files.</li>
+          <li>
+            {windows
+              ? "Provide easier navigation and organization for game folders and save files."
+              : "Provide easier navigation and organization for Proton prefix locations and save files."}
+          </li>
           <li>
             Provide a self-hosted option to move and copy games between local devices, and a built-in cross-save sync
             for those devices.
@@ -50,22 +59,24 @@ export default function AboutPage({ windows }: { windows: boolean }) {
             legitimate copies of games that you have legally acquired.
           </li>
         </ol>
-      </section>
+      </div>
 
-      <section className="card">
+      <div className="sec">
         <h2>License</h2>
-        <p>
+        <p className="help">
           Open Launcher is free software: you can redistribute it and/or modify it under the terms of the{" "}
           <b>GNU General Public License</b> as published by the Free Software Foundation, either version 3 of the
           License, or (at your option) any later version.
         </p>
-        <p className="small muted">
+        <p className="help">
           This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
           implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the{" "}
           <Link href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License</Link> for more details. A
           copy of the license is included with the app.
         </p>
+      </div>
 
+      <div className="sec">
         <h2>Third-party software</h2>
         <ul className="notices">
           <li>
@@ -129,7 +140,7 @@ export default function AboutPage({ windows }: { windows: boolean }) {
             PCGamingWiki) and game names and artwork from the Steam store. Steam and the Steam logo are trademarks of Valve Corporation.
           </li>
         </ul>
-      </section>
+      </div>
     </div>
   );
 }

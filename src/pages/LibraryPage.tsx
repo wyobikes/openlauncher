@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, Game, Settings, artSrc, formatDate, formatDuration } from "../api";
 import GameDetail from "../components/GameDetail";
 import Modal from "../components/Modal";
-import Icon from "../components/Icon";
+import "../styles/library.css";
 
 export default function LibraryPage({
   homeToken,
@@ -14,6 +14,7 @@ export default function LibraryPage({
   readyCount,
   onChanged,
   onGoDownloads,
+  onFocusGame,
   run,
 }: {
   homeToken: number;
@@ -24,6 +25,8 @@ export default function LibraryPage({
   readyCount: number;
   onChanged: () => void;
   onGoDownloads: () => void;
+  /** Tells the app which game page is open, so its artwork goes behind the window. */
+  onFocusGame: (id: string | null) => void;
   run: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
@@ -32,11 +35,19 @@ export default function LibraryPage({
   const [adding, setAdding] = useState(false);
 
   const game = games.find((g) => g.id === selected);
+  useEffect(() => {
+    onFocusGame(game?.id ?? null);
+    return () => onFocusGame(null);
+  }, [game?.id]);
+
+  const byRecent = [...games].sort((a, b) => (b.lastPlayed ?? b.added) - (a.lastPlayed ?? a.added));
   if (game) {
     return (
       <GameDetail
         key={`${game.id}-${game.steamAppId ?? ""}-${game.name}`}
         game={game}
+        games={byRecent}
+        onOpen={setSelected}
         running={running.has(game.id)}
         settings={settings}
         windows={windows}
@@ -47,17 +58,15 @@ export default function LibraryPage({
     );
   }
 
-  const shown = games
-    .filter((g) => g.name.toLowerCase().includes(filter.toLowerCase()))
-    .sort((a, b) => (b.lastPlayed ?? b.added) - (a.lastPlayed ?? a.added));
+  const shown = byRecent.filter((g) => g.name.toLowerCase().includes(filter.toLowerCase()));
 
   return (
-    <div className="page">
+    <div className="page wide">
       <header className="page-head">
         <h1>Library</h1>
         <input className="search" placeholder="Search games" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button className="primary" onClick={() => setAdding(true)}>
-          + Add game
+        <button className="main" onClick={() => setAdding(true)}>
+          Add game
         </button>
       </header>
 
@@ -71,51 +80,33 @@ export default function LibraryPage({
         <div className="empty">
           <p>No games yet.</p>
           <p className="muted">
-            Add a game you already have with <b>+ Add game</b>, or download one in the <b>Browser</b>. Downloads are
+            Add a game you already have with <b>Add game</b>, or download one in the <b>Browser</b>. Downloads are
             extracted into <code>{settings.libraryPath}</code>.
           </p>
         </div>
       ) : (
-        <div className="game-grid">
+        <div className="lib-grid">
           {shown.map((g) => (
-            <div
-              key={g.id}
-              className="game-card"
-              role="button"
-              tabIndex={0}
-              aria-label={`${g.name}: open game page`}
-              onClick={() => setSelected(g.id)}
-              onKeyDown={(e) => {
-                // Only when the card itself has focus, not the Play button inside it.
-                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                  e.preventDefault();
-                  setSelected(g.id);
-                }
-              }}
-            >
-              {g.art?.portrait ? (
-                <img className="game-art" src={artSrc(g.art.portrait)} alt="" loading="lazy" />
-              ) : (
-                <div className="game-art placeholder">
-                  {g.name.slice(0, 2).toUpperCase()}
-                  {!g.steamAppId && <span className="identify-badge">Identify</span>}
-                </div>
-              )}
-              <div className="game-card-body">
-                <div className="game-title">{g.name}</div>
-                <div className="small muted">
-                  {running.has(g.id) ? <span className="running-dot">● Running</span> : formatDuration(g.playTimeSecs)}
-                </div>
-                <div className="small muted">Last played: {formatDate(g.lastPlayed)}</div>
-              </div>
+            <div key={g.id} className="tile">
+              <button className="tile-open" aria-label={`${g.name}: open game page`} onClick={() => setSelected(g.id)}>
+                {g.art?.portrait ? (
+                  <img src={artSrc(g.art.portrait)} alt="" loading="lazy" />
+                ) : (
+                  <span className="tile-blank">
+                    {g.name.slice(0, 2).toUpperCase()}
+                    {!g.steamAppId && <span className="tag">Identify</span>}
+                  </span>
+                )}
+              </button>
+              <b title={g.name}>{g.name}</b>
+              <span className="note">
+                {running.has(g.id) ? "Running" : g.lastPlayed ? `${formatDuration(g.playTimeSecs)} · ${formatDate(g.lastPlayed)}` : "Never played"}
+              </span>
               <button
-                className={running.has(g.id) ? "danger small-btn" : "primary small-btn"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  run(() => (running.has(g.id) ? api.stopGame(g.id) : api.launchGame(g.id)));
-                }}
+                className="sm tile-play"
+                onClick={() => run(() => (running.has(g.id) ? api.stopGame(g.id) : api.launchGame(g.id)))}
               >
-                {running.has(g.id) ? <><Icon name="stop" /> Stop</> : <><Icon name="play" /> Play</>}
+                {running.has(g.id) ? "Stop" : "Play"}
               </button>
             </div>
           ))}
@@ -174,7 +165,7 @@ function AddGameDialog({
         <>
           <button onClick={onClose}>Cancel</button>
           <button
-            className="primary"
+            className="main"
             disabled={!exe}
             onClick={() => run(async () => onAdded(await api.addGame(name, exe)))}
           >

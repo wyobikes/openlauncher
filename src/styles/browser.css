@@ -1,0 +1,218 @@
+/*
+ * The two Browser pages (Electron: ElectronBrowserPage, Tauri: ChromiumPage).
+ *
+ * Layout classes come from App.css; this file only brings them into the glass look.
+ * Every selector starts with the page's own container so it wins over App.css and
+ * look.css whatever order the stylesheets end up in.
+ *
+ * .browser-view and .chromium-dock are measured and a native browser is placed over
+ * them: they must stay plain, unpadded, untransformed rectangles.
+ */
+
+.browser-page,
+.chromium-page {
+  gap: var(--s-3);
+  padding: var(--s-4);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ── Tab strip (Electron) ───────────────────────────────────────────────── */
+.browser-page .tab-strip {
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0;
+  min-height: var(--control);
+  background: transparent;
+  border-bottom: none;
+  flex-shrink: 0;
+}
+.browser-page .browser-tab {
+  min-height: var(--control);
+  padding: 0 var(--s-2) 0 var(--s-4);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  color: var(--on-art-muted);
+  transition: background 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out;
+}
+.browser-page .browser-tab:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+.browser-page .browser-tab.active {
+  border-color: var(--edge);
+  background: rgba(13, 15, 18, 0.28);
+  color: #fff;
+}
+.browser-page .browser-tab .tab-close {
+  color: inherit;
+  background: transparent;
+  border: none;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.browser-page .browser-tab .tab-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.browser-page .browser-tab .tab-close .icon {
+  width: 14px;
+  height: 14px;
+}
+.browser-page .browser-tab .spinner {
+  border-color: rgba(255, 255, 255, 0.22);
+  border-top-color: #fff;
+}
+
+/* ── Toolbars ───────────────────────────────────────────────────────────── */
+.browser-page .browser-bar,
+.chromium-page .chromium-bar {
+  gap: var(--s-2);
+  padding: 0;
+  background: transparent;
+  border-bottom: none;
+  flex-shrink: 0;
+}
+.chromium-page .chromium-bar {
+  gap: var(--s-3);
+}
+.browser-page .browser-bar .address,
+.chromium-page .chromium-bar input {
+  flex: 1;
+  min-width: 0;
+  margin: 0 var(--s-2);
+  padding: 0 var(--s-4);
+  border-radius: var(--radius-control);
+}
+.chromium-page .chromium-bar input {
+  margin: 0;
+}
+.chromium-page .chromium-bar button,
+.chromium-page .chromium-bar .help {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.chromium-page .chromium-bar .help {
+  padding: 0 var(--s-3);
+}
+
+/* Icon buttons here are outlined, the same shape as every other button. */
+.browser-page .tab-strip .icon-btn,
+.browser-page .browser-bar .icon-btn {
+  min-width: var(--control);
+  min-height: var(--control);
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  border-color: var(--edge);
+  color: #fff;
+}
+.browser-page .tab-strip .icon-btn:hover:not(:disabled),
+.browser-page .browser-bar .icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #fff;
+}
+.browser-page .browser-bar .icon-btn.shield.on {
+  border-color: var(--edge-strong);
+  color: #fff;
+  opacity: 1;
+}
+.browser-page .browser-bar .icon-btn.shield.off {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--on-art-muted);
+  opacity: 1;
+}
+.browser-page .browser-bar .icon-btn.shield.off:hover {
+  border-color: #fff;
+  color: #fff;
+}
+
+/* ── Status line ────────────────────────────────────────────────────────── */
+.browser-page .browser-status,
+.chromium-page .chromium-activity {
+  padding: 0 var(--s-2);
+  background: transparent;
+  border-bottom: none;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.browser-page .browser-status {
+  min-height: 18px;
+  align-items: center;
+}
+.browser-page .browser-status > span {
+  min-width: 0;
+}
+.browser-page .browser-status > span:last-child:not(:first-child) {
+  margin-left: auto;
+  text-align: right;
+}
+.chromium-page .chromium-activity {
+  justify-content: flex-end;
+  gap: var(--s-5);
+}
+.chromium-page .chromium-activity > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.chromium-page .chromium-activity > span:not(:first-child) {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.browser-page .ok-text,
+.chromium-page .ok-text {
+  color: var(--ok-on-art);
+}
+.browser-page .warn,
+.chromium-page .warn {
+  color: var(--warn-text);
+}
+
+/* ── Where the native browser sits ──────────────────────────────────────── */
+.browser-page .browser-view,
+.chromium-page .chromium-dock {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  background: #0d0f12;
+}
+
+/* ── Tauri, no docked browser: what the browser does, on the glass ──────── */
+.chromium-page .chromium-info {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s-5) 0 var(--s-6);
+}
+.chromium-page .chromium-info .sec {
+  padding: 0 var(--s-2);
+  max-width: var(--col);
+}
+.chromium-page .chromium-info .browser-notes {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.chromium-page .chromium-info .browser-notes b {
+  color: #fff;
+  font-weight: 600;
+}
+.chromium-page .chromium-info .progress {
+  height: 4px;
+  max-width: 72ch;
+  background: rgba(255, 255, 255, 0.16);
+}
+.chromium-page .chromium-info .progress > div {
+  background: #fff;
+}

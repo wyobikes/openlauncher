@@ -1,0 +1,36 @@
+/*
+ * About page. This file loads before App.css and look.css (it is imported from the page),
+ * so every rule is scoped to .page.aboutpg to win on specificity.
+ */
+.page.aboutpg .lead {
+  color: var(--text);
+}
+.page.aboutpg ol.goals {
+  margin: 0;
+  padding-left: 1.4em;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  line-height: 1.55;
+  max-width: 72ch;
+}
+/* The attribution list reads as helper text, one notice per line. */
+.page.aboutpg ul.notices {
+  margin: 0;
+  padding-left: 1.4em;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--on-art-muted);
+  max-width: 72ch;
+}
+.page.aboutpg ul.notices b,
+.page.aboutpg .help b {
+  color: var(--text);
+  font-weight: 600;
+}
+.page.aboutpg ul.notices code {
+  font-size: 12px;
+}

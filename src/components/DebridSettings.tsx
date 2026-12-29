@@ -62,67 +62,83 @@ export default function DebridSettings({ onChanged }: { onChanged: () => void })
 
   if (!status) return null;
 
+  // Rendered inside the Settings page's .grid2: one cell per provider, side by side.
   return (
-    <div className="form">
-      <div className="provider-list">
+    <>
       {(["realdebrid", "torbox"] as Provider[]).map((p) => {
         const linked = p === "realdebrid" ? status.realdebridLinked : status.torboxLinked;
         const account = accounts[p];
         return (
-          <div key={p} className="provider-card">
-            <div className="provider-head">
-              <b>{PROVIDER_LABEL[p]}</b>
-              <span className="spacer" />
-              {linked && status.active === p && <span className="tag ok">In use</span>}
-              {linked && status.active !== p && <button onClick={() => activate(p)}>Use this</button>}
-              {linked && <button className="danger" onClick={() => unlink(p)}>Unlink</button>}
-            </div>
+          <div key={p} className="debrid-cell">
             {linked ? (
-              typeof account === "string" ? (
-                <div className="small warn">{account}</div>
-              ) : account ? (
-                <div className="small muted">
-                  {account.user} · {account.premium ? "premium" : <span className="warn">not premium</span>}
-                  {account.expires && ` · until ${new Date(account.expires).toLocaleDateString()}`}
+              <>
+                <div className="inline">
+                  <div className="field">
+                    <span>{PROVIDER_LABEL[p]}</span>
+                    <div className="pick acct">
+                      <span>
+                        {typeof account === "string" ? (
+                          "Linked"
+                        ) : account ? (
+                          <>
+                            {account.user} · {account.premium ? "premium" : "not premium"}
+                            {account.expires && ` · until ${new Date(account.expires).toLocaleDateString()}`}
+                          </>
+                        ) : (
+                          "Checking account…"
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  {status.active === p ? (
+                    <span className="status ok">In use</span>
+                  ) : (
+                    <button onClick={() => activate(p)}>Use this</button>
+                  )}
+                  <button onClick={() => unlink(p)}>Unlink</button>
                 </div>
-              ) : (
-                <div className="small muted">Checking account…</div>
-              )
+                {typeof account === "string" && <span className="note warn">{account}</span>}
+                {typeof account === "object" && account && !account.premium && (
+                  <span className="note warn">This account is not premium.</span>
+                )}
+              </>
             ) : (
               <>
-                <div className="row">
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    placeholder={`${PROVIDER_LABEL[p]} API token`}
-                    value={tokens[p]}
-                    onChange={(e) => setTokens((t) => ({ ...t, [p]: e.target.value }))}
-                    onKeyDown={(e) => e.key === "Enter" && tokens[p] && link(p)}
-                  />
-                  <button className="primary" disabled={!tokens[p] || busy === p} onClick={() => link(p)}>
+                <div className="inline">
+                  <label className="field">
+                    <span>{PROVIDER_LABEL[p]}</span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      placeholder={`${PROVIDER_LABEL[p]} API token`}
+                      value={tokens[p]}
+                      onChange={(e) => setTokens((t) => ({ ...t, [p]: e.target.value }))}
+                      onKeyDown={(e) => e.key === "Enter" && tokens[p] && link(p)}
+                    />
+                  </label>
+                  <button className="main" disabled={!tokens[p] || busy === p} onClick={() => link(p)}>
                     {busy === p ? "Checking…" : "Link"}
                   </button>
                 </div>
-                <div className="small muted">
+                <span className="note">
                   Get your token at{" "}
                   <a href="#" onClick={(e) => { e.preventDefault(); openUrl(TOKEN_PAGE[p]); }}>
                     {TOKEN_PAGE[p].replace("https://", "")}
                   </a>
-                  {p === "torbox" && " (API key section)"}. It's stored only on this computer, in ~/.openlauncher/secrets.json.
-                </div>
-                {typeof account === "string" && <div className="small warn">{account}</div>}
+                  {p === "torbox" && " (API key section)"}.
+                </span>
+                {typeof account === "string" && <span className="note warn">{account}</span>}
               </>
             )}
           </div>
         );
       })}
-      </div>
       {status.active && (
-        <div className="actions">
+        <div className="actions wide">
           <button onClick={() => activate(null)}>Stop using debrid</button>
-          <span className="small muted">Everything then downloads directly.</span>
+          <span className="note">Everything then downloads directly.</span>
         </div>
       )}
-    </div>
+    </>
   );
 }

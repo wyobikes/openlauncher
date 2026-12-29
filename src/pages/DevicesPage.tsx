@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, Game, SyncStatus, Settings, errorText, formatBytes, IS_WINDOWS } from "../api";
-import Icon from "../components/Icon";
+import "../styles/devices.css";
 
 /** Pair with your other PCs, copy games from them, and see transfers. */
 export default function DevicesPage({
@@ -62,7 +62,7 @@ export default function DevicesPage({
             Turn it on in Settings to sync saves between your PCs and copy games from one PC to another over your home
             network. It uses a built-in copy of Syncthing that only talks to your local network.
           </p>
-          <button className="primary" onClick={onGoSettings}>
+          <button className="main" onClick={onGoSettings}>
             Open sync settings
           </button>
         </div>
@@ -85,156 +85,154 @@ export default function DevicesPage({
         </div>
       )}
 
-      <section className="card">
+      <div className="sec">
         <h2>This PC</h2>
         {status?.running ? (
-          <div className="small muted">
-            <b className="ok-text">{status.deviceName}</b> · listening on port {status.port} (TCP and UDP) on your local
-            network · ID {status.deviceId.slice(0, 7)}
+          <div className="pc-duo">
+            {status.pin && (
+              <div className="pc-box">
+                <span className="pc-lbl">This PC's PIN</span>
+                <div className="pc-big" aria-label={`PIN ${status.pin.split("").join(" ")}`}>
+                  {formatPin(status.pin)}
+                </div>
+                <span className="pc-lbl">Works once, then changes</span>
+              </div>
+            )}
+            <div className="pc-box">
+              <span className="pc-lbl">Name</span>
+              <div className="pc-big pc-name" title={status.deviceName}>
+                {status.deviceName}
+              </div>
+              <span className="pc-lbl">
+                Port {status.port} (TCP and UDP) · ID {status.deviceId.slice(0, 7)}
+              </span>
+            </div>
           </div>
         ) : (
-          <div className="small muted">Starting sync…</div>
+          <p className="help mid">Starting sync…</p>
         )}
-        {status?.running && status.pin && (
-          <div className="pin-box">
-            <span className="small muted">This PC's PIN</span>
-            <b className="pin" aria-label={`PIN ${status.pin.split("").join(" ")}`}>{formatPin(status.pin)}</b>
-            <span className="small muted">
-              To pair two PCs, type each one's PIN into the other, in either order. A PIN works once and then changes.
-            </span>
-          </div>
-        )}
-        <div className="small muted">
-          Other PCs running Open Launcher with sync on and the same port show up below. If nothing appears, allow port{" "}
-          {settings.syncPort} (TCP and UDP) through the firewall on both PCs.{" "}
+        <p className="help mid">
+          To pair two PCs, type each one's PIN into the other, in either order.{" "}
           {IS_WINDOWS ? (
-            <>On Windows, allow Open Launcher and Syncthing on private networks when Windows Firewall asks.</>
+            <>
+              If a PC doesn't appear below, allow Open Launcher through Windows Firewall on both (port{" "}
+              {settings.syncPort}, TCP and UDP).
+            </>
           ) : (
-            <>For example: <code>sudo ufw allow from 192.168.0.0/16 to any port {settings.syncPort}</code>.</>
+            <>If a PC doesn't appear below, allow port {settings.syncPort} through the firewall on both.</>
           )}
-        </div>
-      </section>
+        </p>
+      </div>
 
       {status && status.discovered.length > 0 && (
-        <section className="card">
+        <div className="sec">
           <h2>Found on your network</h2>
-          {status.discovered.map((d) => {
-            const wantsOurs = status.pinGiven.some((p) => p.deviceId === d.deviceId);
-            const gaveOurs = status.pinWanted.some((p) => p.deviceId === d.deviceId);
-            return (
-              <div key={d.deviceId} className="list-row">
-                <div>
-                  <b>{d.name}</b>
-                  <div className="small muted">
-                    {d.address.replace("tcp://", "")} · ID {d.deviceId.slice(0, 7)}
+          <div className="rows">
+            {status.discovered.map((d) => {
+              const wantsOurs = status.pinGiven.some((p) => p.deviceId === d.deviceId);
+              const gaveOurs = status.pinWanted.some((p) => p.deviceId === d.deviceId);
+              return (
+                <div key={d.deviceId} className="lrow">
+                  <div className="grow">
+                    <div className="name">
+                      <span>{d.name}</span>
+                    </div>
+                    <div className="meta">
+                      {d.address.replace("tcp://", "")} · ID {d.deviceId.slice(0, 7)}
+                    </div>
+                    {wantsOurs && (
+                      <div className="note ok">
+                        Its PIN was accepted. Now type this PC's PIN, {formatPin(status.pin)}, into {d.name} to finish.
+                      </div>
+                    )}
+                    {gaveOurs && !wantsOurs && (
+                      <div className="note ok">
+                        This PC's PIN was typed into {d.name}. Type {d.name}'s PIN here to finish.
+                      </div>
+                    )}
                   </div>
-                  {wantsOurs && (
-                    <div className="small ok-text">
-                      Its PIN was accepted. Now type this PC's PIN, {formatPin(status.pin)}, into {d.name} to finish.
-                    </div>
-                  )}
-                  {gaveOurs && !wantsOurs && (
-                    <div className="small ok-text">
-                      This PC's PIN was typed into {d.name}. Type {d.name}'s PIN here to finish.
-                    </div>
+                  {!wantsOurs && (
+                    <form
+                      className="pair-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        pair(d);
+                      }}
+                    >
+                      <input
+                        className="fix"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={7}
+                        placeholder="Its PIN"
+                        aria-label={`PIN shown on ${d.name}`}
+                        value={pins[d.deviceId] ?? ""}
+                        onChange={(e) => setPins((prev) => ({ ...prev, [d.deviceId]: e.target.value.replace(/[^0-9 ]/g, "") }))}
+                      />
+                      <button
+                        className="sm fix main"
+                        type="submit"
+                        disabled={checking === d.deviceId || (pins[d.deviceId] ?? "").replace(/\D/g, "").length !== 6}
+                      >
+                        {checking === d.deviceId ? "Checking…" : "Pair"}
+                      </button>
+                    </form>
                   )}
                 </div>
-                {!wantsOurs && (
-                  <form
-                    className="row pin-entry"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      pair(d);
-                    }}
-                  >
-                    <input
-                      className="pin-input"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      maxLength={7}
-                      placeholder="Its PIN"
-                      aria-label={`PIN shown on ${d.name}`}
-                      value={pins[d.deviceId] ?? ""}
-                      onChange={(e) => setPins((prev) => ({ ...prev, [d.deviceId]: e.target.value.replace(/[^0-9 ]/g, "") }))}
-                    />
-                    <button
-                      className="primary"
-                      type="submit"
-                      disabled={checking === d.deviceId || (pins[d.deviceId] ?? "").replace(/\D/g, "").length !== 6}
-                    >
-                      {checking === d.deviceId ? "Checking…" : "Pair"}
-                    </button>
-                  </form>
-                )}
-              </div>
-            );
-          })}
-        </section>
+              );
+            })}
+          </div>
+        </div>
       )}
 
-      {status && status.transfers.length > 0 && (
-        <section className="card">
-          <h2>Copies</h2>
-          {status.transfers.map((t) => {
-            const pct = t.totalBytes ? Math.min(100, (t.doneBytes / t.totalBytes) * 100) : 0;
-            return (
-              <div key={t.folderId} className="dl-item">
-                <div className="dl-main">
-                  <div className="dl-name">
-                    {t.game.name} <span className="small muted">from {t.peerName}</span>
+      {status && status.paired.length > 0 && (
+        <div className="sec">
+          <h2>Paired</h2>
+          <div className="rows">
+            {status.paired.map((p) => (
+              <div key={p.deviceId} className="lrow">
+                <div className="grow">
+                  <div className="name">
+                    <span>{p.name}</span>
                   </div>
-                  <div className="small muted">
-                    {t.state === "waiting" && "Waiting for the other PC to start sending…"}
-                    {t.state === "copying" && `${formatBytes(t.doneBytes)} / ${formatBytes(t.totalBytes || t.game.size)}`}
-                    {t.state === "done" && "Copied and added to your library"}
-                    {t.state === "error" && <span className="warn">{t.error}</span>}
+                  <div className="meta">
+                    {p.address ? p.address.replace("tcp://", "") : "not connected"} · saves sync with this PC
                   </div>
-                  {(t.state === "copying" || t.state === "waiting") && (
-                    <div className="progress">
-                      <div style={{ width: `${pct}%` }} />
-                    </div>
-                  )}
                 </div>
-                <button className="icon-btn" title={t.state === "done" ? "Clear" : "Cancel"} aria-label={t.state === "done" ? "Clear" : "Cancel"} onClick={() => run(() => api.syncCancelTransfer(t.folderId))}>
-                  <Icon name="close" />
+                <span className={`status fix${p.connected ? " ok" : ""}`}>{p.connected ? "Connected" : "Offline"}</span>
+                <button className="sm fix" onClick={() => run(() => api.syncUnpair(p.deviceId))}>
+                  Unpair
                 </button>
               </div>
-            );
-          })}
-        </section>
+            ))}
+          </div>
+        </div>
       )}
 
       {status?.paired.map((p) => (
-        <section key={p.deviceId} className="card">
-          <div className="provider-head">
-            <b>{p.name}</b>
-            <span className={`tag ${p.connected ? "ok" : ""}`}>{p.connected ? "Connected" : "Offline"}</span>
-            <button className="danger" onClick={() => run(() => api.syncUnpair(p.deviceId))}>
-              Unpair
-            </button>
-          </div>
-          <div className="small muted">
-            {p.address ? p.address.replace("tcp://", "") : "not connected"} · saves sync with this PC
-          </div>
+        <div key={p.deviceId} className="sec">
+          <h2>Games on {p.name}</h2>
           {p.games.length === 0 ? (
-            <div className="small muted">{p.catalogUpdated ? "No games in that library." : "Waiting for its library list…"}</div>
+            <p className="help">{p.catalogUpdated ? "No games in that library." : "Waiting for its library list…"}</p>
           ) : (
-            <div className="list">
+            <div className="rows">
               {p.games.map((g) => {
                 const have = (g.steamAppId && haveSteam.has(g.steamAppId)) || haveName.has(g.name.toLowerCase());
                 const copying = status.transfers.some((t) => t.game.id === g.id && t.peerId === p.deviceId && t.state !== "done" && t.state !== "error");
                 return (
-                  <div key={g.id} className="list-row">
-                    <div>
-                      {g.name}
-                      <div className="small muted">
+                  <div key={g.id} className="lrow">
+                    <div className="grow">
+                      <div className="name">
+                        <span>{g.name}</span>
+                      </div>
+                      <div className="meta">
                         {formatBytes(g.size)}
                         {g.root === "prefix" && " · installed inside its prefix"}
                       </div>
                     </div>
-                    {have && <span className="tag ok">In your library</span>}
+                    {have ? <span className="status fix ok">In your library</span> : <span className="fix" />}
                     <button
-                      className={have ? "" : "primary"}
+                      className={have || copying ? "sm fix" : "sm fix main"}
                       disabled={!p.connected || copying}
                       onClick={() => run(() => api.syncRequestGame(p.deviceId, g.id))}
                     >
@@ -245,8 +243,49 @@ export default function DevicesPage({
               })}
             </div>
           )}
-        </section>
+        </div>
       ))}
+
+      {status && status.transfers.length > 0 && (
+        <div className="sec">
+          <h2>Copies</h2>
+          <div className="rows">
+            {status.transfers.map((t) => {
+              const pct = t.totalBytes ? Math.min(100, (t.doneBytes / t.totalBytes) * 100) : 0;
+              return (
+                <div key={t.folderId} className="lrow">
+                  <div className="grow">
+                    <div className="name">
+                      <span>{t.game.name}</span>
+                    </div>
+                    <div className="meta">
+                      From {t.peerName}
+                      {t.state === "waiting" && " · Waiting for the other PC to start sending…"}
+                      {t.state === "copying" && ` · ${formatBytes(t.doneBytes)} / ${formatBytes(t.totalBytes || t.game.size)}`}
+                      {t.state === "done" && " · Copied and added to your library"}
+                    </div>
+                    {t.state === "error" && <div className="note warn">{t.error}</div>}
+                    {(t.state === "copying" || t.state === "waiting") && (
+                      <div className="bar">
+                        <i style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  <span className={`status fix${t.state === "done" ? " ok" : t.state === "error" ? " warn" : ""}`}>
+                    {t.state === "waiting" && "Waiting"}
+                    {t.state === "copying" && "Copying"}
+                    {t.state === "done" && "Done"}
+                    {t.state === "error" && "Error"}
+                  </span>
+                  <button className="sm fix" onClick={() => run(() => api.syncCancelTransfer(t.folderId))}>
+                    {t.state === "done" ? "Clear" : "Cancel"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {status?.running && status.paired.length === 0 && status.discovered.length === 0 && status.pending.length === 0 && (
         <div className="empty muted">

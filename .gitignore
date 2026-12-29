@@ -29,3 +29,6 @@ vendor/
 electron/node_modules/
 electron/dist/
 electron/dist-ui/
+
+# Design mock-ups: they hold copies of game artwork, which is not ours to publish.
+mockups/

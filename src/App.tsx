@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+// Styles first: each page imports its own stylesheet, which has to land after these two.
+import "./App.css";
+import "./look.css";
 import { listen } from "@tauri-apps/api/event";
-import { api, Download, Game, Settings, SystemInfo, errorText } from "./api";
+import { api, artSrc, Download, Game, Settings, SystemInfo, errorText } from "./api";
 import LibraryPage from "./pages/LibraryPage";
 import DownloadsPage from "./pages/DownloadsPage";
 import ProtonPage from "./pages/ProtonPage";
@@ -9,7 +12,6 @@ import ElectronBrowserPage, { isElectron } from "./pages/ElectronBrowserPage";
 import SettingsPage from "./pages/SettingsPage";
 import DevicesPage from "./pages/DevicesPage";
 import AboutPage from "./pages/AboutPage";
-import "./App.css";
 import Icon from "./components/Icon";
 
 export type Page = "library" | "downloads" | "devices" | "proton" | "browser" | "settings" | "about";
@@ -35,6 +37,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // The game whose page is open, if any: its artwork is what sits behind the window.
+  const [focusGame, setFocusGame] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -87,8 +91,15 @@ export default function App() {
 
   if (!settings || !info) return <div className="loading">Loading…</div>;
 
+  // Behind everything: the open game's artwork, else the most recently played game's.
+  const backdropGame =
+    (page === "library" && games.find((g) => g.id === focusGame)) ||
+    [...games].filter((g) => g.art?.hero || g.art?.header).sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0))[0];
+  const backdrop = artSrc(backdropGame?.art?.hero ?? backdropGame?.art?.header ?? null);
+
   return (
-    <div className="app">
+    <div className={`app theme-${settings.theme}`}>
+      {backdrop && <div className="backdrop" style={{ "--art": `url("${backdrop}")` } as React.CSSProperties} />}
       <nav className="sidebar">
         <div className="brand">Open Launcher</div>
         {NAV.filter((n) => !(n.id === "proton" && info.os === "windows")).map((n) => (
@@ -124,6 +135,7 @@ export default function App() {
             readyCount={readyDownloads}
             onChanged={refreshGames}
             onGoDownloads={() => setPage("downloads")}
+            onFocusGame={setFocusGame}
             run={run}
           />
         )}

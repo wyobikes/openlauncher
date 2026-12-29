@@ -1,0 +1,573 @@
+/*
+ * The look: game artwork behind a see-through window.
+ *
+ * Loaded after App.css. Everything sits on a blurred, enlarged copy of the most recently
+ * played game's artwork ("light"), or on black with a glow around the game banner ("dark").
+ * Surfaces are tinted glass with a faint outline; there are no filled, coloured buttons.
+ *
+ * Shared pieces for every page:
+ *   .page.narrow / .page.wide   one centred column, 880px or 1120px
+ *   .page-head                  title left, controls right, 24px insets
+ *   .sec > h2                   a section: small heading over a thin line
+ *   .help, .note                explanatory text; a one-line note under a field
+ *   .grid2 (.wide)              two equal columns of fields
+ *   .inline                     a field with buttons beside it
+ *   .rows > .lrow               list rows: .grow (.name, .meta) then .fix columns
+ *   .status (.ok) / .fix        a status the size and shape of a small button; fixed width
+ *   .pick                       a boxed tick-box option
+ *   .ask (.col)                 a dashed box asking the user to do something
+ *   .btn-row                    buttons side by side, wrapping
+ *   .bar > i                    thin progress bar
+ *   .kv                         label / value list
+ *   button.main / .sm / .quiet  the page's main action / small / borderless
+ */
+
+:root {
+  --glass: rgba(22, 24, 29, 0.5);
+  --glass-strong: rgba(22, 24, 29, 0.72);
+  --glass-line: rgba(255, 255, 255, 0.1);
+  --field: rgba(13, 15, 18, 0.3);
+  --field-line: rgba(255, 255, 255, 0.22);
+  --edge: rgba(255, 255, 255, 0.45);
+  --edge-strong: rgba(255, 255, 255, 0.75);
+  --on-art-muted: #b9c0cf;
+  --ok-on-art: #8fe3b0;
+  --ok-edge: rgba(143, 227, 176, 0.5);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --inset: var(--s-6);
+  --col: 880px;
+  --col-wide: 1120px;
+  --fix: 136px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ── Window ─────────────────────────────────────────────────────────────── */
+.app {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+/* The artwork is drawn larger than the window so its blurred edges fall outside it; the
+   wrapper clips that, so nothing can scroll the window sideways to reach it. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+}
+.backdrop::before,
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.backdrop::before {
+  background: var(--art) center / cover;
+  filter: blur(38px) saturate(1.25);
+  transform: scale(1.25);
+}
+.backdrop::after {
+  background: linear-gradient(180deg, rgba(13, 15, 18, 0.35), rgba(13, 15, 18, 0.78));
+}
+.app.theme-dark {
+  background: #050506;
+}
+.app.theme-dark .backdrop {
+  display: none;
+}
+
+.sidebar {
+  background: var(--glass);
+  border-right-color: var(--glass-line);
+}
+.app.theme-dark .sidebar {
+  background: rgba(255, 255, 255, 0.035);
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+.brand {
+  color: #fff;
+}
+.nav-item .icon {
+  color: var(--on-art-muted);
+}
+.nav-item.active {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--glass-line);
+}
+.nav-item.active .icon {
+  color: #fff;
+}
+.muted,
+.sidebar-foot > .small {
+  color: var(--on-art-muted);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: content-box;
+}
+
+/* ── Controls ───────────────────────────────────────────────────────────── */
+button {
+  background: transparent;
+  border-color: var(--edge);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  transition: background 160ms ease-out, border-color 160ms ease-out;
+}
+button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #fff;
+}
+button.primary,
+button.main {
+  background: transparent;
+  border-color: var(--edge-strong);
+  color: #fff;
+}
+button.primary:hover:not(:disabled),
+button.main:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #fff;
+}
+button.danger {
+  background: transparent;
+  border-color: var(--edge);
+  color: #fff;
+}
+button.danger:hover:not(:disabled) {
+  background: rgba(218, 68, 83, 0.25);
+  border-color: var(--danger-text);
+  color: #fff;
+}
+button.sm {
+  min-height: 28px;
+  padding: 0 var(--s-4);
+  font-size: 13px;
+}
+button.quiet {
+  border-color: transparent;
+  color: var(--on-art-muted);
+}
+button.quiet:hover:not(:disabled) {
+  color: #fff;
+  border-color: transparent;
+}
+button.big {
+  min-height: 44px;
+  min-width: 120px;
+  padding: 0 28px;
+  justify-content: center;
+}
+.nav-item,
+.icon-btn {
+  border-color: transparent;
+}
+.nav-item:hover:not(:disabled),
+.icon-btn:hover:not(:disabled) {
+  border-color: var(--glass-line);
+}
+button.primary .icon[viewBox],
+button.danger .icon[viewBox] {
+  fill: none;
+  stroke: currentColor;
+}
+
+input,
+select,
+textarea {
+  background: var(--field);
+  border-color: var(--field-line);
+  color: var(--text);
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--edge-strong);
+  outline: none;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--on-art-muted);
+}
+select option {
+  background: #1d2027;
+}
+input[type="checkbox"] {
+  accent-color: #fff;
+}
+
+/* ── Page column ────────────────────────────────────────────────────────── */
+.page {
+  align-items: center;
+  gap: var(--s-6);
+  padding: var(--s-6) calc(var(--page-edge) - var(--scrollbar)) 40px var(--page-edge);
+}
+.page > * {
+  width: 100%;
+  max-width: var(--col);
+  flex-shrink: 0;
+}
+.page.wide > * {
+  max-width: var(--col-wide);
+}
+.page-head {
+  padding: 0 var(--inset);
+  min-height: 44px;
+}
+.page-head h1 {
+  font-size: 26px;
+  letter-spacing: -0.01em;
+}
+.page-head .sub {
+  color: var(--on-art-muted);
+}
+
+.sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: 0 var(--inset);
+}
+.sec > h2 {
+  margin: 0;
+  padding-bottom: var(--s-3);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-art-muted);
+  border-bottom: 1px solid var(--glass-line);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.help {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--on-art-muted);
+  max-width: 72ch;
+}
+.help.mid {
+  text-align: center;
+  margin: 0 auto;
+}
+.note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--on-art-muted);
+}
+.help code,
+.note code,
+.lrow code,
+.kv code {
+  font-size: 12px;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-4) var(--s-6);
+}
+.grid2 > .wide {
+  grid-column: 1 / -1;
+}
+.inline {
+  display: flex;
+  gap: var(--s-3);
+  align-items: flex-end;
+}
+.inline > .field {
+  flex: 1;
+  min-width: 0;
+}
+.field > span:first-child {
+  font-size: 12px;
+  color: var(--on-art-muted);
+}
+.field input:not([type="checkbox"]),
+.field select {
+  width: 100%;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.actions .spacer {
+  flex: 1;
+}
+
+/* ── List rows ──────────────────────────────────────────────────────────── */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.lrow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 66px;
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius);
+  background: rgba(13, 15, 18, 0.28);
+}
+.lrow .grow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.lrow .name {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.lrow .name > span:not(.tag) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lrow .meta {
+  font-size: 12px;
+  color: var(--on-art-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+/* Every row ends in the same columns, so the right edges line up down the page. */
+.fix,
+.lrow input.fix {
+  width: var(--fix);
+  flex-shrink: 0;
+  justify-content: center;
+  text-align: center;
+}
+.lrow input.fix {
+  min-height: 28px;
+  font-size: 13px;
+}
+/* A status takes the size and shape of the small button beside it. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 var(--s-3);
+  font-size: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: var(--radius-control);
+  color: var(--on-art-muted);
+  white-space: nowrap;
+}
+.status.ok {
+  color: var(--ok-on-art);
+  border-color: var(--ok-edge);
+}
+.status.warn {
+  color: var(--warn-text);
+  border-color: var(--warn-line);
+}
+.tag {
+  font-size: 11px;
+  font-weight: 400;
+  padding: 1px var(--s-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: transparent;
+  color: var(--on-art-muted);
+  white-space: nowrap;
+}
+.tag.ok {
+  color: var(--ok-on-art);
+  border-color: var(--ok-edge);
+  background: transparent;
+}
+.bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+.bar > i {
+  display: block;
+  height: 100%;
+  background: #fff;
+  border-radius: inherit;
+  transition: width 300ms ease-out;
+}
+.bar.indeterminate > i {
+  width: 30%;
+  animation: bar-slide 1.2s ease-in-out infinite;
+}
+@keyframes bar-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar.indeterminate > i {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
+
+/* ── Boxed options and prompts ──────────────────────────────────────────── */
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--control);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-control);
+  background: var(--field);
+  cursor: pointer;
+  min-width: 0;
+}
+.pick:has(input:checked) {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.pick:has(input:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+.pick input {
+  flex-shrink: 0;
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  padding: 0;
+}
+.pick code,
+.pick > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick > .end {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--on-art-muted);
+}
+.ask {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  padding: var(--s-4) var(--s-5);
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius-control);
+  background: var(--field);
+}
+.ask.col {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.ask p {
+  margin: 0;
+}
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--s-3) var(--s-6);
+  margin: 0;
+}
+.kv dt {
+  color: var(--on-art-muted);
+}
+.kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ── Older pieces, brought into the look ────────────────────────────────── */
+.card,
+.stat,
+.provider-card {
+  background: rgba(13, 15, 18, 0.28);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.notice {
+  background: var(--field);
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  color: var(--text);
+}
+.notice.warn {
+  border-color: var(--warn-line);
+}
+.empty {
+  color: var(--on-art-muted);
+  text-align: center;
+  text-wrap: balance;
+  padding: var(--s-6) var(--inset);
+}
+.modal {
+  background: #16181d;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.modal input,
+.modal select {
+  background: rgba(13, 15, 18, 0.55);
+}
+.toast {
+  background: #0d0f12;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--text);
+}
+.tabs {
+  border: 0;
+  padding: 0;
+  gap: var(--s-3);
+}
+.tabs button {
+  color: var(--on-art-muted);
+  border-color: transparent;
+  padding: 0 var(--s-5);
+}
+.tabs button:hover:not(:disabled) {
+  color: #fff;
+  background: transparent;
+  border-color: transparent;
+}
+.tabs button.active {
+  background: transparent;
+  border-color: var(--edge-strong);
+  color: #fff;
+}
+.console {
+  background: rgba(13, 15, 18, 0.35);
+  border: 1px solid var(--field-line);
+  color: #c8ccd6;
+}
+a {
+  color: #fff;
+  text-underline-offset: 2px;
+}
+
+/* Paths and other literal text: the monospace face marks them, with no box behind.
+   (A dark chip made sense on flat panels; on artwork it reads as a patch.) */
+code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  color: inherit;
+}

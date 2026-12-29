@@ -1,0 +1,27 @@
+/*
+ * Proton page. This file loads before App.css and look.css (it is imported from the page),
+ * so every rule is scoped to .page.proton to win on specificity.
+ */
+.page.proton {
+  /* Wide enough for "Open Launcher default" and "Proton-CachyOS". */
+  --fix: 172px;
+}
+.page.proton .switchrow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  /* Lines the buttons up with the columns inside the rows below (row padding + border). */
+  padding: 0 calc(var(--s-5) + 1px);
+}
+.page.proton .switchrow .fix {
+  justify-content: center;
+}
+.page.proton .switchrow .spacer {
+  flex: 1;
+}
+.page.proton .sec > .help {
+  padding: 0 calc(var(--s-5) + 1px);
+}
+.page.proton .help.warn {
+  color: var(--warn-text);
+}
